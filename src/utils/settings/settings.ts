@@ -10,7 +10,6 @@ import {
 } from '../../bootstrap/state.js'
 import { getRemoteManagedSettingsSyncFromCache } from '../../services/remoteManagedSettings/syncCacheState.js'
 import { uniq } from '../array.js'
-import { getCwd } from '../cwd.js'
 import { logForDebugging } from '../debug.js'
 import { logForDiagnosticsNoPII } from '../diagLogs.js'
 import { getClaudeConfigHomeDir, isEnvTruthy } from '../envUtils.js'
@@ -868,32 +867,31 @@ export function getSettingsWithErrors(): SettingsWithErrors {
   return result
 }
 
-/** Use the physical cwd, not the Git root or an ancestor's trust decision. */
-export function getPermissionModeConsentDirectory(cwd = getCwd()): string {
-  const directory = resolve(cwd).normalize('NFC')
-  if (process.platform === 'win32') {
-    return directory.replace(/\\/g, '/')
-  }
-  return directory
+// Declines apply only to this process; they are never written to settings.
+const declinedPermissionModeConsents = new Set<'auto' | 'bypassPermissions'>()
+
+export function declinePermissionModeConsent(mode: 'auto' | 'bypassPermissions'): void {
+  declinedPermissionModeConsents.add(mode)
+}
+
+export function isPermissionModeConsentDeclined(mode: 'auto' | 'bypassPermissions'): boolean {
+  return declinedPermissionModeConsents.has(mode)
 }
 
 /** Repository, local and CLI settings cannot accept mode consent for the user. */
-export function hasSkipDangerousModePermissionPrompt(
-  directory = getPermissionModeConsentDirectory(),
-): boolean {
+export function hasSkipDangerousModePermissionPrompt(): boolean {
+  if (isPermissionModeConsentDeclined('bypassPermissions')) return false
   return (
-    getSettingsForSource('userSettings')?.permissionModeConsents?.[directory]?.bypassPermissions === 1 ||
-    getSettingsForSource('policySettings')?.permissionModeConsents?.[directory]?.bypassPermissions === 1
+    getSettingsForSource('userSettings')?.skipDangerousModePermissionPrompt === true ||
+    getSettingsForSource('policySettings')?.skipDangerousModePermissionPrompt === true
   )
 }
 
-export function hasLocalAutoApprovalConsent(
-  directory = getPermissionModeConsentDirectory(),
-): boolean {
-  // Global consent from older versions must not silently authorize a new directory.
+export function hasLocalAutoApprovalConsent(): boolean {
+  if (isPermissionModeConsentDeclined('auto')) return false
   return (
-    getSettingsForSource('userSettings')?.permissionModeConsents?.[directory]?.auto === 1 ||
-    getSettingsForSource('policySettings')?.permissionModeConsents?.[directory]?.auto === 1
+    getSettingsForSource('userSettings')?.autoModeConsentVersion === 1 ||
+    getSettingsForSource('policySettings')?.autoModeConsentVersion === 1
   )
 }
 

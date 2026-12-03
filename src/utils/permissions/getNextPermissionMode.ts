@@ -3,6 +3,7 @@ import { isEnvTruthy } from '../envUtils.js'
 import { isTeammate } from '../teammate.js'
 import { isBypassPermissionsBlockedByRoot } from './bypassPermissionsEnvironment.js'
 import { isInProcessTeammate } from '../teammateContext.js'
+import { isPermissionModeConsentDeclined } from '../settings/settings.js'
 import type { ToolPermissionContext } from '../../Tool.js'
 import { logForDebugging } from '../debug.js'
 import type { PermissionMode } from './PermissionMode.js'
@@ -34,7 +35,8 @@ function canCycleToAuto(ctx: ToolPermissionContext): boolean {
 export function canOfferLocalBypassPermissions(): boolean {
   return !getIsNonInteractiveSession() && !getIsRemoteMode() &&
     !isEnvTruthy(process.env.CLAUDE_CODE_REMOTE) && !isTeammate() &&
-    !isBypassPermissionsBlockedByRoot() && !isBypassPermissionsModeDisabled()
+    !isBypassPermissionsBlockedByRoot() && !isBypassPermissionsModeDisabled() &&
+    !isPermissionModeConsentDeclined('bypassPermissions')
 }
 
 /**
@@ -45,7 +47,7 @@ export function getNextPermissionMode(
   _teamContext?: { leadAgentId: string },
   offerLocalBypass = false,
 ): PermissionMode {
-  const bypassAvailable = !isBypassPermissionsModeDisabled() &&
+  const bypassAvailable = !isPermissionModeConsentDeclined('bypassPermissions') && !isBypassPermissionsModeDisabled() &&
     (toolPermissionContext.isBypassPermissionsModeAvailable ||
       (offerLocalBypass && canOfferLocalBypassPermissions()))
   switch (toolPermissionContext.mode) {

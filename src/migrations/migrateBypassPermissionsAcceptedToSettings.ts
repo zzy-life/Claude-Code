@@ -19,7 +19,7 @@ export function migrateBypassPermissionsAcceptedToSettings(): void {
   }
 
   try {
-    // Preserve the legacy flag without treating it as consent for any directory.
+    // Preserve the user's existing user-wide bypass consent.
     if (!getSettingsForSource('userSettings')?.skipDangerousModePermissionPrompt) {
       updateSettingsForSource('userSettings', {
         skipDangerousModePermissionPrompt: true,

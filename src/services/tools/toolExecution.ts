@@ -59,6 +59,7 @@ import type {
 } from '../../types/message.js'
 import { count } from '../../utils/array.js'
 import { createAttachmentMessage } from '../../utils/attachments.js'
+import { getCwd } from '../../utils/cwd.js'
 import { logForDebugging } from '../../utils/debug.js'
 import { getFileModificationTime } from '../../utils/file.js'
 import { readFileSyncWithMetadata } from '../../utils/fileRead.js'
@@ -1270,10 +1271,10 @@ async function checkPermissionsAndCallTool(
     if (!getIsNonInteractiveSession()) {
       for (const mode of permissionDecision.requiredModeConsents ?? []) {
         if (mode === 'auto' && !hasLocalAutoApprovalConsent()) {
-          throw new Error('Auto mode approval is no longer valid: The current directory requires separate consent; the action was not executed')
+          throw new Error('Auto mode approval is no longer valid: User-wide mode consent is missing; the action was not executed')
         }
         if (mode === 'bypassPermissions' && !hasSkipDangerousModePermissionPrompt()) {
-          throw new Error('Bypass approval is no longer valid: The current directory requires separate consent; the action was not executed')
+          throw new Error('Bypass approval is no longer valid: User-wide mode consent is missing; the action was not executed')
         }
       }
     }
@@ -1282,13 +1283,13 @@ async function checkPermissionsAndCallTool(
       const scope = toolUseContext.approvalTurnScope
       if (
         !scope || receipt.used || receipt.toolUseID !== toolUseID ||
-        receipt.permissionRevision !== scope.permissionRevision ||
-        // Bridge state and directory consent can change after the approval response.
+        receipt.permissionRevision !== scope.permissionRevision || receipt.cwd !== getCwd() ||
+        // Bridge state and user-wide consent can change after the approval response.
         !isAutoModeGateEnabled() || !hasLocalAutoApprovalConsent() ||
         toolUseContext.getAppState().toolPermissionContext.mode !== 'auto' ||
         receipt.inputJSON !== JSON.stringify(callInput)
       ) {
-        throw new Error('AI approval is no longer valid: The execution input, permissions, or turn changed; the action was not executed')
+        throw new Error('AI approval is no longer valid: The working directory, execution input, permissions, or turn changed; the action was not executed')
       }
       receipt.used = true
     }

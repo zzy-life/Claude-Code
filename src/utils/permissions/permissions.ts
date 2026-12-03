@@ -724,7 +724,7 @@ export async function hasPermissionsToUseToolInner(
   try {
     const parsedInput = tool.inputSchema.parse(input)
     // Withdraw only mode-provided permissions; explicit rules and safe defaults
-    // still apply in an unapproved directory, including an agent's cwd override.
+    // still apply when user-wide mode consent is missing.
     const permissionContext = getIsNonInteractiveSession() ? context : {
       ...context,
       getAppState: () => {
@@ -818,7 +818,7 @@ export async function hasPermissionsToUseToolInner(
 
   let missingModeConsent = false
   if (toolPermissionResult.behavior === 'allow') {
-    // Capture dependencies before returning, including an async check whose cwd changed.
+    // Retain mode dependencies so dispatch can recheck consent before execution.
     const requiredModeConsents = [...new Set([
       ...(toolPermissionResult.requiredModeConsents ?? []),
       ...getRequiredModeConsents(toolPermissionResult.decisionReason),
@@ -850,9 +850,9 @@ export async function hasPermissionsToUseToolInner(
     return {
       behavior: 'ask',
       updatedInput: getUpdatedInputOrFallback(toolPermissionResult, input),
-      message: 'The current directory requires separate mode consent. Switch modes to review and enable it, or approve this action manually.',
+      message: 'User-wide consent is required for this permission mode. Restart to review its risk notice, or approve this action manually.',
       autoApprovalNeedsUser: true,
-      decisionReason: { type: 'other', reason: 'The current directory is not authorized for this permission mode' },
+      decisionReason: { type: 'other', reason: 'User-wide consent is missing for this permission mode' },
     }
   }
 

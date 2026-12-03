@@ -25,9 +25,11 @@ import { type FpsMetrics, FpsTracker } from './utils/fpsTracker.js';
 import { updateGithubRepoPathMapping } from './utils/githubRepoPathMapping.js';
 import { applyConfigEnvironmentVariables } from './utils/managedEnv.js';
 import type { PermissionMode } from './utils/permissions/PermissionMode.js';
+import { canOfferLocalBypassPermissions } from './utils/permissions/getNextPermissionMode.js';
+import { isAutoModeGateEnabled } from './utils/permissions/permissionSetup.js';
 import { getBaseRenderOptions } from './utils/renderOptions.js';
 import { getSettingsWithAllErrors } from './utils/settings/allErrors.js';
-import { getPermissionModeConsentDirectory, hasLocalAutoApprovalConsent, hasSkipDangerousModePermissionPrompt } from './utils/settings/settings.js';
+import { declinePermissionModeConsent, hasLocalAutoApprovalConsent, hasSkipDangerousModePermissionPrompt } from './utils/settings/settings.js';
 export function completeOnboarding(): void {
   saveGlobalConfig(current => ({
     ...current,
@@ -100,7 +102,7 @@ export async function renderAndRun(root: Root, element: React.ReactNode): Promis
   await root.waitUntilExit();
   await gracefulShutdown(0);
 }
-export async function showSetupScreens(root: Root, permissionMode: PermissionMode, allowDangerouslySkipPermissions: boolean, commands?: Command[], claudeInChrome?: boolean, devChannels?: ChannelEntry[]): Promise<boolean> {
+export async function showSetupScreens(root: Root, permissionMode: PermissionMode, isLocalInteractiveSession: boolean, commands?: Command[], claudeInChrome?: boolean, devChannels?: ChannelEntry[]): Promise<boolean> {
   if ("production" === 'test' || isEnvTruthy(false) || process.env.IS_DEMO // Skip onboarding in demo mode
   ) {
     return false;
@@ -206,19 +208,24 @@ export async function showSetupScreens(root: Root, permissionMode: PermissionMod
       });
     }
   }
-  if ((permissionMode === 'bypassPermissions' || allowDangerouslySkipPermissions) && !hasSkipDangerousModePermissionPrompt()) {
+  // Risk consent is user-wide; it never selects a permission mode by itself.
+  if (isLocalInteractiveSession && canOfferLocalBypassPermissions() && !hasSkipDangerousModePermissionPrompt()) {
     const {
       BypassPermissionsModeDialog
     } = await import('./components/BypassPermissionsModeDialog.js');
-    await showSetupDialog(root, done => <BypassPermissionsModeDialog directory={getPermissionModeConsentDirectory()} onAccept={done} />);
+    await showSetupDialog(root, done => <BypassPermissionsModeDialog consentOnly={permissionMode !== 'bypassPermissions'} onAccept={done} onDecline={() => {
+      declinePermissionModeConsent('bypassPermissions');
+      done();
+    }} />);
   }
-  // Startup mode resolution already applies the local auto policy. A default
-  // preference or CLI flag never substitutes for the versioned user consent.
-  if (permissionMode === 'auto' && !hasLocalAutoApprovalConsent()) {
+  if (isLocalInteractiveSession && isAutoModeGateEnabled() && !hasLocalAutoApprovalConsent()) {
     const {
       AutoModeOptInDialog
     } = await import('./components/AutoModeOptInDialog.js');
-    await showSetupDialog(root, done => <AutoModeOptInDialog directory={getPermissionModeConsentDirectory()} onAccept={done} onDecline={() => gracefulShutdownSync(1)} declineExits />);
+    await showSetupDialog(root, done => <AutoModeOptInDialog consentOnly={permissionMode !== 'auto'} onAccept={done} onDecline={() => {
+      declinePermissionModeConsent('auto');
+      done();
+    }} />);
   }
 
   // --dangerously-load-development-channels confirmation. On accept, append

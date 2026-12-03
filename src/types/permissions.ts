@@ -192,6 +192,7 @@ export type PermissionAllowDecision<
   autoApprovalReceipt?: {
     toolUseID: string
     inputJSON: string
+    cwd: string
     permissionRevision: number
     used: boolean
   }

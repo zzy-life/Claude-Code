@@ -112,7 +112,7 @@ import { getModelDeprecationWarning } from './utils/model/deprecation.js';
 import { getDefaultMainLoopModel, getUserSpecifiedModelSetting, parseUserSpecifiedModel } from './utils/model/model.js';
 import { ensureModelStringsInitialized } from './utils/model/modelStrings.js';
 import { PERMISSION_MODES } from './utils/permissions/PermissionMode.js';
-import { checkAndDisableBypassPermissions, initializeToolPermissionContext, initialPermissionModeFromCLI, parseToolListFromCLI, removeDangerousPermissions } from './utils/permissions/permissionSetup.js';
+import { checkAndDisableBypassPermissions, initializeToolPermissionContext, initialPermissionModeFromCLI, isAutoModeGateEnabled, parseToolListFromCLI, removeDangerousPermissions, transitionPermissionMode } from './utils/permissions/permissionSetup.js';
 import { cleanupOrphanedPluginVersionsInBackground } from './utils/plugins/cacheUtils.js';
 import { initializeVersionedPlugins } from './utils/plugins/installedPluginsManager.js';
 import { getManagedPluginNames } from './utils/plugins/managedPlugins.js';
@@ -122,7 +122,7 @@ import { countFilesRoundedRg } from './utils/ripgrep.js';
 import { processSessionStartHooks, processSetupHooks } from './utils/sessionStart.js';
 import { cacheSessionTitle, getSessionIdFromLog, saveAgentSetting, saveMode, searchSessionsByCustomTitle, sessionIdExists } from './utils/sessionStorage.js';
 import { ensureMdmSettingsLoaded } from './utils/settings/mdm/settings.js';
-import { getInitialSettings, getManagedSettingsKeysForLogging, getSettingsForSource, getSettingsWithErrors, updateSettingsForSource } from './utils/settings/settings.js';
+import { getInitialSettings, getManagedSettingsKeysForLogging, getSettingsForSource, getSettingsWithErrors, isPermissionModeConsentDeclined, updateSettingsForSource } from './utils/settings/settings.js';
 import { resetSettingsCache } from './utils/settings/settingsCache.js';
 import type { ValidationError } from './utils/settings/validation.js';
 import { DEFAULT_TASKS_MODE_TASK_LIST_ID, TASK_STATUSES } from './utils/tasks.js';
@@ -1357,14 +1357,13 @@ async function run(): Promise<CommanderCommand> {
     } else {
       autoApprovalEnvironment = 'local-interactive';
     }
-    const {
-      mode: permissionMode,
-      notification: permissionModeNotification
-    } = initialPermissionModeFromCLI({
+    const initialPermissionMode = initialPermissionModeFromCLI({
       permissionModeCli,
       dangerouslySkipPermissions,
       autoApprovalEnvironment
     });
+    let permissionMode = initialPermissionMode.mode;
+    const permissionModeNotification = initialPermissionMode.notification;
 
     // Store session bypass permissions mode for trust dialog check
     setSessionBypassPermissionsMode(permissionMode === 'bypassPermissions');
@@ -2111,7 +2110,21 @@ async function run(): Promise<CommanderCommand> {
       });
       logForDebugging('[STARTUP] Running showSetupScreens()...');
       const setupScreensStart = Date.now();
-      const onboardingShown = await showSetupScreens(root, permissionMode, allowDangerouslySkipPermissions, commands, enableClaudeInChrome, devChannels);
+      const onboardingShown = await showSetupScreens(root, permissionMode, autoApprovalEnvironment === 'local-interactive', commands, enableClaudeInChrome, devChannels);
+      // Declining risk consent disables only this launch, even with a saved/CLI mode.
+      if ((permissionMode === 'auto' && isPermissionModeConsentDeclined('auto')) ||
+          (permissionMode === 'bypassPermissions' && isPermissionModeConsentDeclined('bypassPermissions'))) {
+        toolPermissionContext = {
+          ...transitionPermissionMode(permissionMode, 'default', toolPermissionContext),
+          mode: 'default'
+        };
+        permissionMode = 'default';
+        setSessionBypassPermissionsMode(false);
+      }
+      if (isPermissionModeConsentDeclined('bypassPermissions')) {
+        toolPermissionContext = { ...toolPermissionContext, isBypassPermissionsModeAvailable: false };
+      }
+      toolPermissionContext = { ...toolPermissionContext, isAutoModeAvailable: autoApprovalEnvironment === 'local-interactive' && isAutoModeGateEnabled() };
       logForDebugging(`[STARTUP] showSetupScreens() completed in ${Date.now() - setupScreensStart}ms`);
 
       // Now that trust is established and GrowthBook has auth headers,

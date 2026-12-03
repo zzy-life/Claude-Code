@@ -1,6 +1,6 @@
 import { createHash } from 'crypto'
 import { join } from 'path'
-import { getIsNonInteractiveSession } from '../../bootstrap/state.js'
+import { getIsNonInteractiveSession, getSessionBypassPermissionsMode } from '../../bootstrap/state.js'
 import type { Command } from '../../commands.js'
 import type { AgentMcpServerInfo } from '../../components/mcp/types.js'
 import type { Tool } from '../../Tool.js'
@@ -376,11 +376,10 @@ export function getProjectMcpServerStatus(
   // In bypass permissions mode (--dangerously-skip-permissions), there's no way
   // to show an approval popup. Auto-approve if projectSettings is enabled since
   // the user has explicitly chosen to bypass all permission checks.
-  // Only exact-directory consent from user or managed settings is trusted.
-  // Repository/local/CLI settings and legacy global flags cannot accept the
-  // bypass dialog for the user. A mode preference alone is not consent.
+  // Saved risk consent alone never activates bypass or approves MCP servers.
+  // Require this session to have explicitly started in bypass mode as well.
   if (
-    hasSkipDangerousModePermissionPrompt() &&
+    getSessionBypassPermissionsMode() && hasSkipDangerousModePermissionPrompt() &&
     isSettingSourceEnabled('projectSettings')
   ) {
     return 'approved'

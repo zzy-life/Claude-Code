@@ -21,6 +21,7 @@ import {
   getPermissionDefaultMode,
   getSettingsFilePathForSource,
   hasLocalAutoApprovalConsent,
+  isPermissionModeConsentDeclined,
 } from '../settings/settings.js'
 import {
   type PermissionMode,
@@ -1046,9 +1047,10 @@ export function setLocalAutoApprovalBridgeStateReader(
 
 /**
  * Exposes auto only in local interactive sessions allowed by management policy.
- * Consent is checked on entry, not here, so first-time users can select the UI.
+ * Missing consent leaves the slot available for confirmation; a decline hides it for this launch.
  */
 export function isAutoModeGateEnabled(): boolean {
+  if (isPermissionModeConsentDeclined('auto')) return false
   if (isAutoModeDisabledBySettings()) return false
   if (getIsRemoteMode()) return false
   if (localAutoApprovalBridgeStateReader?.()) return false

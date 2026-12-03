@@ -108,12 +108,14 @@ export async function reviewToolWithAutoApproval(args: {
     recordUsage: recordAutoApprovalUsage, isActive: usesLocalAutoApproval,
   }
   const inputJSON = JSON.stringify(input)
+  // User-wide consent is reusable; an action reviewed against a different cwd is not.
+  const cwd = getCwd()
   const revision = scope.permissionRevision
-  const key = `${revision}:${tool.name}:${inputJSON}`
+  const key = JSON.stringify([revision, cwd, tool.name, inputJSON])
   const existing = scope.requests.get(toolUseID)
   if (existing) {
     if (existing.key === key) return existing.promise
-    return manualDecision(result, 'The pending input or permissions changed; the previous approval cannot be reused')
+    return manualDecision(result, 'The pending working directory, input, or permissions changed; the previous approval cannot be reused')
   }
   const promise = (async (): Promise<PermissionDecision> => {
     if (context.abortController.signal.aborted) throw new AbortError()
@@ -140,7 +142,7 @@ export async function reviewToolWithAutoApproval(args: {
       toolUseID,
       action: { toolName: tool.name, input: JSON.parse(inputJSON) },
       environment: {
-        cwd: getCwd(), platform: process.platform,
+        cwd, platform: process.platform,
         mode: context.getAppState().toolPermissionContext.mode,
         rules: context.getAppState().toolPermissionContext,
         additionalWorkingDirectories: [...context.getAppState().toolPermissionContext.additionalWorkingDirectories],
@@ -235,8 +237,8 @@ export async function reviewToolWithAutoApproval(args: {
       controller.abort()
     }
     if (context.abortController.signal.aborted) throw new AbortError()
-    if (scope.permissionRevision !== revision || !deps.isActive(context) || JSON.stringify(input) !== inputJSON) {
-      return manualDecision(result, 'The input or permissions changed during approval; the previous result is no longer valid')
+    if (scope.permissionRevision !== revision || getCwd() !== cwd || !deps.isActive(context) || JSON.stringify(input) !== inputJSON) {
+      return manualDecision(result, 'The working directory, input, or permissions changed during approval; the previous result is no longer valid')
     }
     if (approval.decision === 'needs_user') return manualDecision(result, approval.reason)
     if (approval.decision === 'deny') {
@@ -254,15 +256,15 @@ export async function reviewToolWithAutoApproval(args: {
     const fresh = await args.recheck()
     if (context.abortController.signal.aborted) throw new AbortError()
     if (fresh.behavior === 'deny') return fresh
-    if (scope.permissionRevision !== revision || !deps.isActive(context) || JSON.stringify(input) !== inputJSON ||
+    if (scope.permissionRevision !== revision || getCwd() !== cwd || !deps.isActive(context) || JSON.stringify(input) !== inputJSON ||
       (fresh.behavior === 'ask' && requiresHumanApproval(fresh, !!tool.requiresUserInteraction?.(), false)) ||
       (fresh.updatedInput && JSON.stringify(fresh.updatedInput) !== inputJSON)) {
-      return manualDecision(result, 'Permissions or arguments changed before execution; approval is required again')
+      return manualDecision(result, 'The working directory, permissions, or arguments changed before execution; approval is required again')
     }
     return {
       behavior: 'allow', updatedInput: JSON.parse(inputJSON),
       decisionReason: { type: 'mode', mode: 'auto' },
-      autoApprovalReceipt: { toolUseID, inputJSON, permissionRevision: revision, used: false },
+      autoApprovalReceipt: { toolUseID, inputJSON, cwd, permissionRevision: revision, used: false },
     }
   })()
   scope.requests.set(toolUseID, { key, promise })
