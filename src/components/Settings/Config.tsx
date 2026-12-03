@@ -9,7 +9,7 @@ import { useKeybinding, useKeybindings } from '../../keybindings/useKeybinding.j
 import figures from 'figures';
 import { type GlobalConfig, saveGlobalConfig, getCurrentProjectConfig, type OutputStyle } from '../../utils/config.js';
 import { normalizeApiKeyForConfig } from '../../utils/authPortable.js';
-import { getGlobalConfig, getAutoUpdaterDisabledReason, formatAutoUpdaterDisabledReason, getRemoteControlAtStartup } from '../../utils/config.js';
+import { getGlobalConfig, getRemoteControlAtStartup } from '../../utils/config.js';
 import chalk from 'chalk';
 import { permissionModeTitle, permissionModeFromString, toExternalPermissionMode, isExternalPermissionMode, PERMISSION_MODES, type PermissionMode } from '../../utils/permissions/PermissionMode.js';
 import { isAutoModeGateEnabled } from '../../utils/permissions/permissionSetup.js';
@@ -25,8 +25,6 @@ import { modelDisplayString, isOpus1mMergeEnabled } from '../../utils/model/mode
 import { isBilledAsExtraUsage } from '../../utils/extraUsage.js';
 import { ClaudeMdExternalIncludesDialog } from '../ClaudeMdExternalIncludesDialog.js';
 import { ChannelDowngradeDialog, type ChannelDowngradeChoice } from '../ChannelDowngradeDialog.js';
-import { Dialog } from '../design-system/Dialog.js';
-import { Select } from '../CustomSelect/index.js';
 import { OutputStylePicker } from '../OutputStylePicker.js';
 import { LanguagePicker } from '../LanguagePicker.js';
 import { getExternalClaudeMdIncludes, getMemoryFiles, hasExternalClaudeMdIncludes } from 'src/utils/claudemd.js';
@@ -83,7 +81,7 @@ type Setting = (SettingBase & {
   onChange(value: string): void;
   type: 'managedEnum';
 });
-type SubMenu = 'Theme' | 'Model' | 'TeammateModel' | 'ExternalIncludes' | 'OutputStyle' | 'ChannelDowngrade' | 'Language' | 'EnableAutoUpdates';
+type SubMenu = 'Theme' | 'Model' | 'TeammateModel' | 'ExternalIncludes' | 'OutputStyle' | 'ChannelDowngrade' | 'Language';
 export function Config({
   onClose,
   context,
@@ -199,7 +197,6 @@ export function Config({
   const isFileCheckpointingAvailable = !isEnvTruthy(process.env.CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING);
   const memoryFiles = React.use(getMemoryFiles(true));
   const shouldShowExternalIncludesToggle = hasExternalClaudeMdIncludes(memoryFiles);
-  const autoUpdaterDisabledReason = getAutoUpdaterDisabledReason();
   function onChangeMainModelConfig(value: string | null): void {
     const previousModel = mainLoopModel;
     logEvent('tengu_config_model_changed', {
@@ -577,16 +574,9 @@ export function Config({
       });
     }
   }] : []),
-  // autoUpdates setting is hidden - use DISABLE_AUTOUPDATER env var to control
-  autoUpdaterDisabledReason ? {
+  {
     id: 'autoUpdatesChannel',
-    label: 'Auto-update channel',
-    value: 'disabled',
-    type: 'managedEnum' as const,
-    onChange() {}
-  } : {
-    id: 'autoUpdatesChannel',
-    label: 'Auto-update channel',
+    label: 'Update channel',
     value: settingsData?.autoUpdatesChannel ?? 'latest',
     type: 'managedEnum' as const,
     onChange() {
@@ -1107,7 +1097,7 @@ export function Config({
       formattedChanges.push(remoteLabel);
     }
     if (settingsData?.autoUpdatesChannel !== initialSettingsData.current?.autoUpdatesChannel) {
-      formattedChanges.push(`Set auto-update channel to ${chalk.bold(settingsData?.autoUpdatesChannel ?? 'latest')}`);
+      formattedChanges.push(`Set update channel to ${chalk.bold(settingsData?.autoUpdatesChannel ?? 'latest')}`);
     }
     if (formattedChanges.length > 0) {
       onClose(formattedChanges.join('\n'));
@@ -1260,12 +1250,6 @@ export function Config({
       }
     }
     if (setting_0.id === 'autoUpdatesChannel') {
-      if (autoUpdaterDisabledReason) {
-        // Auto-updates are disabled - show enable dialog instead
-        setShowSubmenu('EnableAutoUpdates');
-        setTabsHidden(true);
-        return;
-      }
       const currentChannel = settingsData?.autoUpdatesChannel ?? 'latest';
       if (currentChannel === 'latest') {
         // Switching to stable - show downgrade dialog
@@ -1296,7 +1280,7 @@ export function Config({
       setting_0.onChange(setting_0.options[nextIndex]!);
       return;
     }
-  }, [autoUpdaterDisabledReason, filteredSettingsItems, selectedIndex, settingsData?.autoUpdatesChannel, setTabsHidden]);
+  }, [filteredSettingsItems, selectedIndex, settingsData?.autoUpdatesChannel, setTabsHidden]);
   const moveSelection = (delta: -1 | 1): void => {
     setShowThinkingWarning(false);
     const newIndex_1 = Math.max(0, Math.min(filteredSettingsItems.length - 1, selectedIndex + delta));
@@ -1512,50 +1496,7 @@ export function Config({
               <ConfigurableShortcutHint action="confirm:no" context="Settings" fallback="Esc" description="cancel" />
             </Byline>
           </Text>
-        </> : showSubmenu === 'EnableAutoUpdates' ? <Dialog title="Enable Auto-Updates" onCancel={() => {
-      setShowSubmenu(null);
-      setTabsHidden(false);
-    }} hideBorder hideInputGuide>
-          {autoUpdaterDisabledReason?.type !== 'config' ? <>
-              <Text>
-                {autoUpdaterDisabledReason?.type === 'env' ? 'Auto-updates are controlled by an environment variable and cannot be changed here.' : 'Auto-updates are disabled in development builds.'}
-              </Text>
-              {autoUpdaterDisabledReason?.type === 'env' && <Text dimColor>
-                  Unset {autoUpdaterDisabledReason.envVar} to re-enable
-                  auto-updates.
-                </Text>}
-            </> : <Select options={[{
-        label: 'Enable with latest channel',
-        value: 'latest'
-      }, {
-        label: 'Enable with stable channel',
-        value: 'stable'
-      }]} onChange={(channel: string) => {
-        isDirty.current = true;
-        setShowSubmenu(null);
-        setTabsHidden(false);
-        saveGlobalConfig(current_24 => ({
-          ...current_24,
-          autoUpdates: true
-        }));
-        setGlobalConfig({
-          ...getGlobalConfig(),
-          autoUpdates: true
-        });
-        updateSettingsForSource('userSettings', {
-          autoUpdatesChannel: channel as 'latest' | 'stable',
-          minimumVersion: undefined
-        });
-        setSettingsData(prev_26 => ({
-          ...prev_26,
-          autoUpdatesChannel: channel as 'latest' | 'stable',
-          minimumVersion: undefined
-        }));
-        logEvent('tengu_autoupdate_enabled', {
-          channel: channel as AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS
-        });
-      }} />}
-        </Dialog> : showSubmenu === 'ChannelDowngrade' ? <ChannelDowngradeDialog currentVersion={MACRO.VERSION} onChoice={(choice: ChannelDowngradeChoice) => {
+        </> : showSubmenu === 'ChannelDowngrade' ? <ChannelDowngradeDialog currentVersion={MACRO.VERSION} onChoice={(choice: ChannelDowngradeChoice) => {
       setShowSubmenu(null);
       setTabsHidden(false);
       if (choice === 'cancel') {
@@ -1620,16 +1561,7 @@ export function Config({
                                 <NotifChannelLabel value={setting_2.value.toString()} />
                               </Text> : setting_2.id === 'defaultPermissionMode' ? <Text color={isSelected ? 'suggestion' : undefined}>
                                 {permissionModeTitle(setting_2.value as PermissionMode)}
-                              </Text> : setting_2.id === 'autoUpdatesChannel' && autoUpdaterDisabledReason ? <Box flexDirection="column">
-                                <Text color={isSelected ? 'suggestion' : undefined}>
-                                  disabled
-                                </Text>
-                                <Text dimColor>
-                                  (
-                                  {formatAutoUpdaterDisabledReason(autoUpdaterDisabledReason)}
-                                  )
-                                </Text>
-                              </Box> : <Text color={isSelected ? 'suggestion' : undefined}>
+                              </Text> : <Text color={isSelected ? 'suggestion' : undefined}>
                                 {setting_2.value.toString()}
                               </Text>}
                           </Box>

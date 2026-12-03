@@ -507,7 +507,7 @@ async function updateLatest(
 
   logForDebugging(`Checking for native installer update to version ${version}`)
 
-  // Check if max version is set (server-side kill switch for auto-updates)
+  // Cap the target version for non-forced native installs.
   if (!forceReinstall) {
     const maxVersion = await getMaxVersion()
     if (maxVersion && gt(version, maxVersion)) {
@@ -946,11 +946,7 @@ type InstallLatestResult = {
   lockHolderPid?: number
 }
 
-// In-process singleflight guard. NativeAutoUpdater remounts whenever the
-// prompt suggestions overlay toggles (PromptInput.tsx:2916), and the
-// isUpdating guard does not survive the remount. Each remount kicked off a
-// fresh 271MB binary download while previous ones were still in flight.
-// Telemetry: session 42fed33f saw arrayBuffers climb to 91GB at ~650MB/s.
+// Share concurrent non-forced install requests to avoid duplicate downloads.
 let inFlightInstall: Promise<InstallLatestResult> | null = null
 
 export function installLatest(
@@ -989,14 +985,13 @@ async function installLatestImpl(
   }
 
   // Installation succeeded (early return above covers failure). Mark as native
-  // and disable legacy auto-updater to protect symlinks.
+  // and retain legacy protection flags without opting out of plugin updates.
   const config = getGlobalConfig()
   if (config.installMethod !== 'native') {
     saveGlobalConfig(current => ({
       ...current,
       installMethod: 'native',
-      // Disable legacy auto-updater to prevent npm sessions from deleting native symlinks.
-      // Native installations use NativeAutoUpdater instead, which respects native installation.
+      // Older npm sessions use these flags to protect native symlinks.
       autoUpdates: false,
       // Mark this as protection-based, not user preference
       autoUpdatesProtectedForNative: true,

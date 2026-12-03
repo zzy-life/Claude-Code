@@ -378,10 +378,10 @@ export function Doctor(t0) {
   } else {
     t24 = $[51];
   }
-  const t25 = diagnostic.packageManager ? "Managed by package manager" : diagnostic.autoUpdates;
+  const t25 = diagnostic.packageManager ? "Manual (managed by package manager)" : "Manual";
   let t26;
   if ($[52] !== t25) {
-    t26 = <Text>└ Auto-updates:{" "}{t25}</Text>;
+    t26 = <Text>└ Update method:{" "}{t25}</Text>;
     $[52] = t25;
     $[53] = t26;
   } else {
@@ -397,7 +397,7 @@ export function Doctor(t0) {
   }
   let t28;
   if ($[56] === Symbol.for("react.memo_cache_sentinel")) {
-    t28 = <Text>└ Auto-update channel: {autoUpdatesChannel}</Text>;
+    t28 = <Text>└ Update channel: {autoUpdatesChannel}</Text>;
     $[56] = t28;
   } else {
     t28 = $[56];

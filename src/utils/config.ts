@@ -1564,9 +1564,9 @@ export function isAutoUpdaterDisabled(): boolean {
 
 /**
  * Returns true if plugin autoupdate should be skipped.
- * This checks if the auto-updater is disabled AND the FORCE_AUTOUPDATE_PLUGINS
- * env var is not set to 'true'. The env var allows forcing plugin autoupdate
- * even when the auto-updater is otherwise disabled.
+ * Legacy CLI update preferences still control plugin updates even though CLI
+ * background updates have been removed. FORCE_AUTOUPDATE_PLUGINS overrides
+ * those preferences for plugins only.
  */
 export function shouldSkipPluginAutoupdate(): boolean {
   return (
@@ -1579,19 +1579,6 @@ export type AutoUpdaterDisabledReason =
   | { type: 'development' }
   | { type: 'env'; envVar: string }
   | { type: 'config' }
-
-export function formatAutoUpdaterDisabledReason(
-  reason: AutoUpdaterDisabledReason,
-): string {
-  switch (reason.type) {
-    case 'development':
-      return 'development build'
-    case 'env':
-      return `${reason.envVar} set`
-    case 'config':
-      return 'config'
-  }
-}
 
 export function getAutoUpdaterDisabledReason(): AutoUpdaterDisabledReason | null {
   if (process.env.NODE_ENV === 'development') {

@@ -4,12 +4,7 @@ import { homedir } from 'os'
 import { delimiter, join, posix, win32 } from 'path'
 import { checkGlobalInstallPermissions } from './autoUpdater.js'
 import { isInBundledMode } from './bundledMode.js'
-import {
-  formatAutoUpdaterDisabledReason,
-  getAutoUpdaterDisabledReason,
-  getGlobalConfig,
-  type InstallMethod,
-} from './config.js'
+import { getGlobalConfig, type InstallMethod } from './config.js'
 import { getCwd } from './cwd.js'
 import { isEnvTruthy } from './envUtils.js'
 import { execFileNoThrow } from './execFileNoThrow.js'
@@ -57,7 +52,6 @@ export type DiagnosticInfo = {
   installationPath: string
   invokedBinary: string
   configInstallMethod: InstallMethod | 'not set'
-  autoUpdates: string
   hasUpdatePermissions: boolean | null
   multipleInstallations: Array<{ type: string; path: string }>
   warnings: Array<{ issue: string; fix: string }>
@@ -577,9 +571,9 @@ export async function getDoctorDiagnostic(): Promise<DiagnosticInfo> {
     hasUpdatePermissions = permCheck.hasPermissions
 
     // Add warning if no permissions
-    if (!hasUpdatePermissions && !getAutoUpdaterDisabledReason()) {
+    if (!hasUpdatePermissions) {
       warnings.push({
-        issue: 'Insufficient permissions for auto-updates',
+        issue: 'Insufficient permissions for manual updates',
         fix: 'Do one of: (1) Re-install node without sudo, or (2) Use `claude install` for native installation',
       })
     }
@@ -608,12 +602,6 @@ export async function getDoctorDiagnostic(): Promise<DiagnosticInfo> {
     installationPath,
     invokedBinary,
     configInstallMethod,
-    autoUpdates: (() => {
-      const reason = getAutoUpdaterDisabledReason()
-      return reason
-        ? `disabled (${formatAutoUpdaterDisabledReason(reason)})`
-        : 'enabled'
-    })(),
     hasUpdatePermissions,
     multipleInstallations,
     warnings,

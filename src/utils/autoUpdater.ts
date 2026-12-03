@@ -38,17 +38,9 @@ export type InstallStatus =
   | 'install_failed'
   | 'in_progress'
 
-export type AutoUpdaterResult = {
-  version: string | null
-  status: InstallStatus
-  notifications?: string[]
-}
-
 export type MaxVersionConfig = {
   external?: string
   ant?: string
-  external_message?: string
-  ant_message?: string
 }
 
 /**
@@ -102,7 +94,7 @@ This will ensure you have access to the latest features and improvements.
  * Returns the maximum allowed version for the current user type.
  * For ants, returns the `ant` field (dev version format).
  * For external users, returns the `external` field (clean semver).
- * This is used as a server-side kill switch to pause auto-updates during incidents.
+ * Caps the target version for non-forced native installs and updates.
  * Returns undefined if no cap is configured.
  */
 export async function getMaxVersion(): Promise<string | undefined> {
@@ -111,18 +103,6 @@ export async function getMaxVersion(): Promise<string | undefined> {
     return config.ant || undefined
   }
   return config.external || undefined
-}
-
-/**
- * Returns the server-driven message explaining the known issue, if configured.
- * Shown in the warning banner when the current version exceeds the max allowed version.
- */
-export async function getMaxVersionMessage(): Promise<string | undefined> {
-  const config = await getMaxVersionConfig()
-  if (process.env.USER_TYPE === 'ant') {
-    return config.ant_message || undefined
-  }
-  return config.external_message || undefined
 }
 
 async function getMaxVersionConfig(): Promise<MaxVersionConfig> {
@@ -158,7 +138,7 @@ export function shouldSkipVersion(targetVersion: string): boolean {
   return shouldSkip
 }
 
-// Lock file for auto-updater to prevent concurrent updates
+// Shared lock prevents concurrent manual npm updates
 const LOCK_TIMEOUT_MS = 5 * 60 * 1000 // 5 minute timeout for locks
 
 /**
@@ -170,7 +150,7 @@ export function getLockFilePath(): string {
 }
 
 /**
- * Attempts to acquire a lock for auto-updater
+ * Attempts to acquire the shared npm update lock
  * @returns true if lock was acquired, false if another process holds the lock
  */
 async function acquireLock(): Promise<boolean> {

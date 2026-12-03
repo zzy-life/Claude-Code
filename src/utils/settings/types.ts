@@ -741,7 +741,9 @@ export const SettingsSchema = lazySchema(() =>
       autoUpdatesChannel: z
         .enum(['latest', 'stable'])
         .optional()
-        .describe('Release channel for auto-updates (latest or stable)'),
+        .describe(
+          'Release channel for manual updates and installs (latest or stable)',
+        ),
       ...(feature('LODESTONE')
         ? {
             disableDeepLinkRegistration: z

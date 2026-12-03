@@ -8,7 +8,7 @@ import {
 /**
  * Migration: Move user-set autoUpdates preference to settings.json env var
  * Only migrates if user explicitly disabled auto-updates (not for protection)
- * This preserves user intent while allowing native installations to auto-update
+ * Keep the legacy opt-out because it also controls plugin background updates.
  */
 export function migrateAutoUpdatesToSettings(): void {
   const globalConfig = getGlobalConfig()

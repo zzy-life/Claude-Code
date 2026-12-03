@@ -278,6 +278,7 @@ default → plan → acceptEdits → auto → bypassPermissions → default
 | 会话／记忆／压缩／技能改进问卷及 `feedbackSurveyRate` 设置 | 普通技能与 Hook 执行保留；不再后台生成技能改进问卷。 |
 | 旧 auto 远程实验资格、二态转录审批、旧批准通知及 plan 内隐式分类器启用 | `auto` 模式保留，改由本地 `autoApproval` 的 allow / deny 与 needs_user 人工出口实现；旧 opt-in/critique 入口不再提供。AI 专属全轮停止、级联取消、拒绝分档与累计拒绝上限已被当前规范取代；共享 Bash 分类、PermissionRequest hooks、原 deny/ask、普通取消及 bypassPermissions 链路保留，不是恢复远程实验系统。 |
 | 官方统计上传、远程 GrowthBook 求值、Gates 标签页、本地特性覆盖和设置同步 | 用户显式配置的 OTEL、本地错误日志、显式启动 profiling、托管设置及正常设置监听保留。功能查询固定采用调用方默认值。 |
+| CLI 自身的后台自动更新、包管理器定时版本检查、更新状态提示和自动更新启用入口 | 手动 CLI `update`／`upgrade`、安装与诊断、插件／市场自动更新及旧版本清理保留；设置中的 Update channel 仅控制手动更新／安装渠道。 |
 
 `CLAUDE_INTERNAL_FC_OVERRIDES`、`growthBookOverrides` 和 `CLAUDE_CODE_GB_BASE_URL` 已不生效。默认值为 `false` 的会话记忆／后台提取门控也不会因设置内部用户身份而自动启用；普通记忆文件和正常压缩不等于后台自动提取器。贡献追踪仍有历史缺失模块，不保证端到端文件贡献采集可用。
 
@@ -596,7 +597,7 @@ vendor/                 # 原生绑定源码
 | `tengu_cobalt_frost` | 语音识别（Nova 3）开关 |
 | `tengu_ant_model_override` | 内部用户模型覆盖 |
 | `tengu_session_memory` | 会话记忆功能 |
-| `tengu_max_version_config` | 自动更新 Kill Switch |
+| `tengu_max_version_config` | 非强制原生安装的目标版本上限（当前默认无上限） |
 | `tengu_frond_boric` | 数据接收器 Kill Switch |
 | `tengu_herring_clock` | 团队记忆路径 |
 | `tengu_sm_config` | 会话记忆配置 |

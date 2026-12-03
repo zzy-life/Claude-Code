@@ -193,7 +193,7 @@ export async function buildInstallationHealthDiagnostics(): Promise<Diagnostic[]
     items.push(warning.issue);
   });
   if (diagnostic.hasUpdatePermissions === false) {
-    items.push('No write permissions for auto-updates (requires sudo)');
+    items.push('No write permissions for manual updates');
   }
   return items;
 }
