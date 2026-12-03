@@ -1,7 +1,7 @@
 {
   "bundleDependencies": false,
   "name": "@zzy1998/claude-code",
-  "version": "999.0.21",
+  "version": "999.0.22",
   "description": "Restored Claude Code source tree reconstructed from source maps.",
   "license": "SEE LICENSE IN LICENSE.md",
   "type": "module",
@@ -17,6 +17,7 @@
   },
   "files": [
     "bin/",
+    "check-relative-imports.mjs",
     "src/",
     "shims/",
     "vendor/",
@@ -35,6 +36,7 @@
     "dev": "bun run ./src/dev-entry.ts",
     "start": "bun run ./src/dev-entry.ts",
     "version": "bun run ./src/dev-entry.ts --version",
+    "prepack": "node ./check-relative-imports.mjs",
     "publish:test": "npm publish --dry-run && npm publish --tag beta && npm run pack:offline",
     "publish:release": "npm publish --dry-run && npm publish --tag latest && npm run pack:offline",
     "pack:offline": "node ./pack-offline.mjs"

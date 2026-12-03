@@ -273,7 +273,7 @@ default → plan → acceptEdits → auto → bypassPermissions → default
 | 云端深度规划 ultraplan、旧云端启动消息专用排版、buddy 电子宠物、Overflow／Tungsten 内部测试工具 | 普通计划模式、本地命令输出、远程任务及 Bash 的 tmux 隔离机制保留。 |
 | 内置 `Plan` 子代理、专用开关及残留的上下文和结果处理 | `/plan` 和方案审批流程保留。`Explore` 默认注册，仍受会话权限限制；主会话负责设计方案，`Explore` 不可用时由主会话直接调查。 |
 | 内嵌 bfs／ugrep 搜索替代模式及 `EMBEDDED_SEARCH_TOOLS` 开关 | 常规 `Glob`／`Grep` 固定加入基础工具池，仍受运行模式、权限和 Agent 类型过滤；不再为此模式注入 `find`／`grep` Shell 包装。独立 ripgrep 集成与普通交互界面的搜索链路保留，不清理历史 Shell 快照或用户配置。 |
-| 缺失实现的 `REPL` VM 工具、`SuggestBackgroundPR` 工具入口及其专用模式／显示／日志转换残留 | 普通 CLI 交互 REPL、直接文件／搜索／Shell 工具、通用后台远程任务／PR 恢复、权限 Hook 和启动器缺失导入检查保留。`CLAUDE_CODE_REPL`、`CLAUDE_REPL_MODE` 不再生效；不迁移或清理旧会话、用户配置，也不再专门去包装旧 REPL 工具日志。 |
+| 缺失实现的 `REPL` VM 工具、`SuggestBackgroundPR` 工具入口及其专用模式／显示／日志转换残留 | 普通 CLI 交互 REPL、直接文件／搜索／Shell 工具、通用后台远程任务／PR 恢复和权限 Hook 保留；缺失导入检查已移至打包阶段。`CLAUDE_CODE_REPL`、`CLAUDE_REPL_MODE` 不再生效；不迁移或清理旧会话、用户配置，也不再专门去包装旧 REPL 工具日志。 |
 | DevBar／员工 API 性能面板、限流模拟和内部自动 issue 链路 | 真实 429 重试、总耗时与成本、慢操作日志以及 `/feedback`、`/bug` 保留。 |
 | 会话／记忆／压缩／技能改进问卷及 `feedbackSurveyRate` 设置 | 普通技能与 Hook 执行保留；不再后台生成技能改进问卷。 |
 | 旧 auto 远程实验资格、二态转录审批、旧批准通知及 plan 内隐式分类器启用 | `auto` 模式保留，改由本地 `autoApproval` 的 allow / deny 与 needs_user 人工出口实现；旧 opt-in/critique 入口不再提供。AI 专属全轮停止、级联取消、拒绝分档与累计拒绝上限已被当前规范取代；共享 Bash 分类、PermissionRequest hooks、原 deny/ask、普通取消及 bypassPermissions 链路保留，不是恢复远程实验系统。 |
@@ -311,6 +311,18 @@ bun run version   # 验证版本
 ```
 
 > 日常安装请使用 `bun ci`，不要使用普通 `bun install`，避免依赖重新解析后发生版本漂移。
+
+### 打包前检查
+
+正常启动及 `--help`、`--version` 不再遍历源码检查缺失导入。该检查已移至 npm `prepack` 生命周期，`npm pack`、`npm publish`（含 `--dry-run`）、`publish:test`、`publish:release` 和 `pack:offline` 会在打包前扫描 `src`、`vendor`；发现缺失目标时列出前 20 项并以非零状态退出，阻止打包或发布。
+
+如需只执行原有的相对导入目标检查，不生成安装包、不启动 CLI：
+
+```bash
+node ./check-relative-imports.mjs
+```
+
+该检查不做类型检查或构建，也不覆盖动态导入与非相对路径的模块解析。
 
 ### AI 审批开发与验收
 
