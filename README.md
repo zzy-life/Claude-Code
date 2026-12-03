@@ -708,6 +708,8 @@ vendor/                 # 原生绑定源码
 | `TaskCreate`、`TaskGet`、`TaskUpdate`、`TaskList` | `isTodoV2Enabled()` 为 true。 | 创建、查询、更新和列出结构化任务。 |
 | `EnterWorktree`、`ExitWorktree` | `isWorktreeModeEnabled()` 为 true；实际调用还要求本会话已创建 worktree 等前置条件。 | 用户明确要求创建、进入或离开 worktree。 |
 
+`WebFetch` 已移除对 Anthropic 的域名安全预检及 `skipWebFetchPreflight` 配置；URL 校验、工具权限、重定向限制与出口代理拦截仍保留。
+
 #### 编译注册工具
 
 以下工具受 `feature('...')`、构建产物、内部用户身份或平台限制。它们是否被打包和注册先于上述基础/延迟分类；满足构建及运行时条件后，再按工具本身的 ToolSearch 属性决定直接或延迟注入。
