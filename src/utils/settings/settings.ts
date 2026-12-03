@@ -10,6 +10,7 @@ import {
 } from '../../bootstrap/state.js'
 import { getRemoteManagedSettingsSyncFromCache } from '../../services/remoteManagedSettings/syncCacheState.js'
 import { uniq } from '../array.js'
+import { getCwd } from '../cwd.js'
 import { logForDebugging } from '../debug.js'
 import { logForDiagnosticsNoPII } from '../diagLogs.js'
 import { getClaudeConfigHomeDir, isEnvTruthy } from '../envUtils.js'
@@ -867,33 +868,32 @@ export function getSettingsWithErrors(): SettingsWithErrors {
   return result
 }
 
-/**
- * Check if any raw settings file contains a specific key, regardless of validation.
- * This is useful for detecting user intent even when settings validation fails.
- * For example, if a user set cleanupPeriodDays but has validation errors elsewhere,
- * we can detect they explicitly configured cleanup and skip cleanup rather than
- * falling back to defaults.
- */
-/**
- * Returns true if any trusted settings source has accepted the bypass
- * permissions mode dialog. projectSettings is intentionally excluded —
- * a malicious project could otherwise auto-bypass the dialog (RCE risk).
- */
-export function hasSkipDangerousModePermissionPrompt(): boolean {
-  return !!(
-    getSettingsForSource('userSettings')?.skipDangerousModePermissionPrompt ||
-    getSettingsForSource('localSettings')?.skipDangerousModePermissionPrompt ||
-    getSettingsForSource('flagSettings')?.skipDangerousModePermissionPrompt ||
-    getSettingsForSource('policySettings')?.skipDangerousModePermissionPrompt
+/** Use the physical cwd, not the Git root or an ancestor's trust decision. */
+export function getPermissionModeConsentDirectory(cwd = getCwd()): string {
+  const directory = resolve(cwd).normalize('NFC')
+  if (process.platform === 'win32') {
+    return directory.replace(/\\/g, '/')
+  }
+  return directory
+}
+
+/** Repository, local and CLI settings cannot accept mode consent for the user. */
+export function hasSkipDangerousModePermissionPrompt(
+  directory = getPermissionModeConsentDirectory(),
+): boolean {
+  return (
+    getSettingsForSource('userSettings')?.permissionModeConsents?.[directory]?.bypassPermissions === 1 ||
+    getSettingsForSource('policySettings')?.permissionModeConsents?.[directory]?.bypassPermissions === 1
   )
 }
 
-/** New-protocol consent is accepted only from user or managed settings. */
-export function hasLocalAutoApprovalConsent(): boolean {
-  // Old skipAutoPermissionPrompt never implies acceptance of the new protocol.
+export function hasLocalAutoApprovalConsent(
+  directory = getPermissionModeConsentDirectory(),
+): boolean {
+  // Global consent from older versions must not silently authorize a new directory.
   return (
-    getSettingsForSource('policySettings')?.autoModeConsentVersion === 1 ||
-    getSettingsForSource('userSettings')?.autoModeConsentVersion === 1
+    getSettingsForSource('userSettings')?.permissionModeConsents?.[directory]?.auto === 1 ||
+    getSettingsForSource('policySettings')?.permissionModeConsents?.[directory]?.auto === 1
   )
 }
 

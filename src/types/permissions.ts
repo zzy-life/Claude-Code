@@ -186,6 +186,8 @@ export type PermissionAllowDecision<
   toolUseID?: string
   acceptFeedback?: string
   contentBlocks?: ContentBlockParam[]
+  /** Host-only dependencies of an automatic allow; never copied from a human ask. */
+  requiredModeConsents?: ('auto' | 'bypassPermissions')[]
   /** Host-only receipt, consumed once immediately before tool dispatch. */
   autoApprovalReceipt?: {
     toolUseID: string

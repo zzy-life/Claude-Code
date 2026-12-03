@@ -242,6 +242,7 @@ function handleInteractivePermission(
         ctx.logDecision({ decision: 'accept', source: 'config' })
         resolveOnce({
           ...ctx.buildAllow(freshResult.updatedInput ?? ctx.input),
+          requiredModeConsents: freshResult.requiredModeConsents,
           autoApprovalReceipt: freshResult.autoApprovalReceipt,
         })
       }

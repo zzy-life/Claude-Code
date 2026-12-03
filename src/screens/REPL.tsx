@@ -30,7 +30,7 @@ import { startPreventSleep, stopPreventSleep } from '../services/preventSleep.js
 import { useTerminalNotification } from '../ink/useTerminalNotification.js';
 import { hasCursorUpViewportYankBug } from '../ink/terminal.js';
 import { createFileStateCacheWithSizeLimit, mergeFileStateCaches, READ_FILE_STATE_CACHE_SIZE } from '../utils/fileStateCache.js';
-import { updateLastInteractionTime, getLastInteractionTime, getOriginalCwd, getProjectRoot, getSessionId, switchSession, setCostStateForRestore } from '../bootstrap/state.js';
+import { updateLastInteractionTime, getLastInteractionTime, getCwdState, getIsRemoteMode, getOriginalCwd, getProjectRoot, getSessionId, subscribeToCwdChanges, switchSession, setCostStateForRestore } from '../bootstrap/state.js';
 import { asSessionId, asAgentId } from '../types/ids.js';
 import { logForDebugging } from '../utils/debug.js';
 import { QueryGuard } from '../utils/QueryGuard.js';
@@ -114,6 +114,9 @@ const getCoordinatorUserContext: (mcpClients: ReadonlyArray<{
 /* eslint-enable custom-rules/no-process-env-top-level, @typescript-eslint/no-require-imports */
 import useCanUseTool from '../hooks/useCanUseTool.js';
 import type { ToolPermissionContext, Tool } from '../Tool.js';
+import { transitionPermissionMode } from '../utils/permissions/permissionSetup.js';
+import { getPermissionModeConsentDirectory, hasLocalAutoApprovalConsent, hasSkipDangerousModePermissionPrompt } from '../utils/settings/settings.js';
+import { isInProcessTeammate } from '../utils/teammateContext.js';
 import { applyPermissionUpdate, applyPermissionUpdates, persistPermissionUpdate } from '../utils/permissions/PermissionUpdate.js';
 import { buildPermissionUpdates } from '../components/permissions/ExitPlanModePermissionRequest/ExitPlanModePermissionRequest.js';
 import { getScratchpadDir, isScratchpadEnabled } from '../utils/permissions/filesystem.js';
@@ -2232,6 +2235,51 @@ export function REPL({
       });
     }, setToolUseConfirmQueue);
   }, [setAppState, setToolUseConfirmQueue]);
+
+  useEffect(() => {
+    // Store listeners inherit the writer's async context, not the REPL owner's.
+    const isLocalConsentOwner = !isInProcessTeammate() && !getIsRemoteMode();
+    const clearStaleConsentRequest = () => {
+      const state = store.getState();
+      const pending = state.pendingDirectoryModeConsent;
+      if (pending && (pending.directory !== getPermissionModeConsentDirectory(getCwdState()) ||
+          state.toolPermissionContext.mode !== 'default' || state.viewingAgentTaskId ||
+          !isLocalConsentOwner || getIsRemoteMode())) {
+        setAppState(prev => ({ ...prev, pendingDirectoryModeConsent: undefined }));
+      }
+    };
+    const checkDirectoryConsent = () => {
+      clearStaleConsentRequest();
+      if (!isLocalConsentOwner || getIsRemoteMode()) return;
+      const state = store.getState();
+      const currentContext = state.toolPermissionContext;
+      const mode = currentContext.mode;
+      const directory = getPermissionModeConsentDirectory(getCwdState());
+      if (mode === 'auto') {
+        if (hasLocalAutoApprovalConsent(directory)) return;
+      } else if (mode === 'bypassPermissions') {
+        if (hasSkipDangerousModePermissionPrompt(directory)) return;
+      } else {
+        return;
+      }
+      // REPL stays mounted in transcript view. Revoke the mode synchronously,
+      // and retain its dialog request until the input UI is available again.
+      const preparedContext = transitionPermissionMode(mode, 'default', currentContext);
+      setAppState(prev => ({
+        ...prev,
+        toolPermissionContext: { ...preparedContext, mode: 'default' },
+        pendingDirectoryModeConsent: state.viewingAgentTaskId ? undefined : { mode, directory }
+      }));
+      setToolPermissionContext({ ...preparedContext, mode: 'default' });
+    };
+    checkDirectoryConsent();
+    const unsubscribeCwd = subscribeToCwdChanges(checkDirectoryConsent);
+    const unsubscribeStore = store.subscribe(clearStaleConsentRequest);
+    return () => {
+      unsubscribeCwd();
+      unsubscribeStore();
+    };
+  }, [store, setAppState, setToolPermissionContext]);
 
   // Register the leader's setToolPermissionContext for in-process teammates
   useEffect(() => {

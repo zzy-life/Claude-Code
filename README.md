@@ -88,7 +88,9 @@ default → plan → acceptEdits → auto → bypassPermissions → default
 
 权限规则里的 **allow** 是允许匹配动作，**deny** 是禁止匹配动作，显式 **ask** 是“这类动作必须问我”。AI 不能推翻 deny；实际触发的显式 ask、hook 强制询问、交互工具和不可代批的安全检查仍走人工。已有 hooks 的授权能力保留。审批模型只判断当前动作，不决定任何代理是否结束任务。
 
-首次切入 auto 会说明费用、误判及权限边界，确认成功后才激活。会话内切换的确认选择取消时留在原模式；启动时请求默认 auto、但尚未完成确认时，选择取消会退出程序。旧 `skipAutoPermissionPrompt` 不替代新版确认。确认仅保存到用户设置，不自动修改项目设置；普通 Shift+Tab 切换不保存为默认模式，但确认框选择 `Yes, and make it my default mode` 会同时保存用户级默认 auto。之后 Shift+Tab 仅退出当前模式；取消后续启动的默认 auto 需通过 `/config` 或用户级配置修改默认模式。
+首次在某个目录切入 auto 或 bypass 时，会分别说明风险，确认成功后才激活。两种模式独立按完整目录保存授权：同一目录后续切换、重启可复用，其他目录（包括子目录、其他 worktree）需重新确认，不继承父目录授权。会话内取消 auto 时留在原模式；取消 bypass（选择 No 或按 Esc）会跳过该档并切回 default，避免从 auto 反复进入同一确认框。不保存拒绝，下次主动切入仍会询问；也可以在确认框内继续按 Shift+Tab，跳过未授权模式，不必先同意 auto 才能进入 bypass。已处于 auto/bypass 时切到未授权目录，会先退回普通模式并重新询问；即使正在 transcript 视图中也会立即降级，返回输入界面后再显示确认。启动时请求尚未授权的 auto/bypass，取消会退出程序。
+
+确认仅保存在用户设置的 `permissionModeConsents` 中，不自动修改项目设置；旧全局 `autoModeConsentVersion`、`skipDangerousModePermissionPrompt` 和 `skipAutoPermissionPrompt` 不替代目录授权，升级后各目录首次进入需重新确认。普通 Shift+Tab 切换不保存为默认模式，但 auto 确认框选择 `Yes, and make it my default mode` 会同时保存用户级默认 auto；默认模式不代表其他目录已授权。取消后续启动的默认 auto 需通过 `/config` 或用户级配置修改默认模式。Linux root/sudo 的 bypass 环境限制仍然保留，授权不解除该限制。
 
 当前建议默认保持 `default`，需要时手动切入 auto；新旧版本共用设置时尤其如此。新版仍支持用户自行配置默认 auto：确需默认开启时，可在 `/config` 中显式选择并保存，或将以下内容合并到用户级 `~/.claude/settings.json`（Windows 通常是 `%USERPROFILE%\.claude\settings.json`），不要覆盖其他设置：
 
@@ -100,7 +102,7 @@ default → plan → acceptEdits → auto → bypassPermissions → default
 }
 ```
 
-默认 auto 和新版确认只信任用户级/受管理设置；项目设置、仓库内 local 设置不能静默启用或代替确认。管理员禁用策略仍然有效。不要手工复制确认字段来跳过说明。
+默认 auto 和目录授权只信任用户级/受管理设置；项目设置、仓库内 local 设置和 CLI 设置不能代替目录授权。管理员禁用策略仍然有效。不要手工复制确认字段来跳过说明。
 
 **旧版本兼容提醒**：上述配置仅适用于支持本地 auto 的版本。如果终端报告 `permissions.defaultMode` 不支持 `auto`，说明当前运行版本的设置 schema 不支持它；不要继续向全局设置写入该值。旧版错误界面的 Continue 会跳过整个设置文件，并非仅忽略此字段。此修正不新增旧版配置兼容，也不自动修改全局配置。
 
@@ -320,7 +322,7 @@ bun run ./test-auto-approval.ts
 **源码边界**：
 
 - `src/utils/permissions/autoApproval.ts`：普通待授权请求的独立 `sideQuery`；准确输入快照、权限 revision 和 toolUseID 绑定。deny 返回普通权限错误，新请求实际得到 deny 时才调用 `context.reportAutoApprovalDenial({agentId, toolUseID, toolName, reason})`；复用 Promise 不重复报告。拒绝历史在调用代理自己的 `ToolUseContext.autoApprovalDenials`，REPL 与 fork 分别初始化独立 `[]`，不再使用 scope.previousDenials，不共享累计计数，不 abort 代理控制器。
-- `src/services/tools/toolExecution.ts`：AI 收据绑定规范化的最终完整输入；存在 AI 收据时 `callInput = processedInput`，跳过为 transcript 展示而做的原始路径回填。toolUseID、revision、auto 模式、完整输入严格比较及单次消费保留，不能用模糊路径等价替代。非 AI 路径行为保留，AI 结果可能展示规范化路径。**现有独立测试只检查收据生成，未直接运行该执行器，也未证明 Windows/相对路径/~ 能到达 tool.call 或二次消费被拒。**
+- `src/services/tools/toolExecution.ts`：AI 收据绑定规范化的最终完整输入；存在 AI 收据时 `callInput = processedInput`，跳过为 transcript 展示而做的原始路径回填。toolUseID、revision、auto 模式、目录授权、完整输入严格比较及单次消费保留，不能用模糊路径等价替代。模式自动放行通过宿主专用 `requiredModeConsents` 保留依赖（包括复合命令及队列重查），执行前再次检查目录授权；显式规则、hooks 和人工单次批准不依赖模式授权。AI 结果可能展示规范化路径。**现有独立测试只检查收据生成，未直接运行该执行器，也未证明 Windows/相对路径/~ 能到达 tool.call 或二次消费被拒。**
 - `autoApprovalPrompt.ts` / `autoApprovalContext.ts`：模型只判准确动作，不决定代理生命周期。固定策略与动态证据隔离；历史/宿主弹窗反馈递归省略 image/document，动作包含这些块直接回人工。交互工具完整问答保存到 `scope.taskAnswers` 并使在途审批/旧收据失效，经 `task_question_answers_not_permission_grants` 传递，只能新增任务限制、不能授予工具权限。`scope.verifiedAnswers` / `host_verified_tool_permission_feedback` 仅表示宿主工具权限弹窗反馈；PermissionContext 的允许反馈排除 requiresUserInteraction，避免任务问答被重复记为专用批准。缺根任务证据或完整证据超预算回人工；固定估算尚非实测。
 - `approvalTurnScope.ts`：普通后代共享根模型/证据、权限 revision、请求/hook 去重、收据失效及 retain/release 生命周期；不是停止域，不注册或取消代理控制器。子代理拒绝通过既有 task-notification 队列以 `priority: 'next'` 路由直接父代理，通知不是用户授权；父代理在正常边界接收，普通最终结果/完成通知保留。独立团队队友不扩展支持。
 - `interactiveHandler.ts` / `PermissionContext.ts`：人工兜底复用根会话队列和一次完成竞争保护；进入人工后不再启动其他自动批准者。`autoApprovalModel.ts` 按 response.id 去重，将审批 usage 归入现有会话消耗及审批子集，不重复计费。
@@ -329,7 +331,7 @@ bun run ./test-auto-approval.ts
 
 **用户可操作验收（使用临时工作目录与无害目标）**：
 
-1. 用 Shift+Tab 依次观察 default → plan → acceptEdits → auto → bypassPermissions（开放时）→ default。首次 auto 确认取消后应留在原档位；再次选择并确认后显示 `auto mode on`。快速切换时陈旧确认框不得把模式切回 auto。
+1. 在未授权的临时目录用 Shift+Tab 切到 auto，取消后应留在原档位，再次切入仍弹确认；在确认框内继续按 Shift+Tab，应进入 bypass 的独立确认（环境允许时），而不是必须先接受 auto。已启用 auto 后切到 bypass 确认，选择 No 或按 Esc 应回到 default，再按 Shift+Tab 应进入 plan 而不是重复弹窗；绕完模式循环再次进入 bypass 时仍须确认。同意某个模式后，同目录后续切换及重启不再询问；换到另一个未授权目录或子目录应重新确认，拒绝后下次仍询问。已处于 auto/bypass 时换目录，应先退出该模式再询问；快速切换时旧目录确认框不得激活新目录的模式。也可在发出切换临时目录的请求后用 Ctrl+O 进入 transcript，待切目录完成再返回，观察已退回普通模式且显示新目录确认；拒绝后再次进出 transcript 不应自动重弹，主动切入该模式才重新询问。Linux root/sudo 环境不能验收 bypass，需使用普通用户或 Windows。
 2. 做普通临时文件编辑，再请求一个范围明确、原本需授权的无害动作。若 AI 允许，只出现普通执行结果，无额外批准理由/通知；模型选择 needs_user 时应出现人工框，不强求某个真实模型必须允许。
 3. 用 `/permissions` 为一个无害命令添加显式 ask，观察仍由人工确认；结束后从同一入口移除测试规则。离开 auto 后不再触发 AI 审批。
 4. 在 auto 中进入 plan，再经原计划确认恢复；观察恢复模式和实际行为一致，计划批准本身不交 AI。不要为复现首次确认手动删除真实用户设置。

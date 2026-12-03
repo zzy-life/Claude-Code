@@ -1,6 +1,7 @@
 import { feature } from 'bun:bundle'
 import { reviewToolWithAutoApproval, usesLocalAutoApproval } from './autoApproval.js'
 import { APIUserAbortError } from '@anthropic-ai/sdk'
+import { getIsNonInteractiveSession } from '../../bootstrap/state.js'
 import type { CanUseToolFn } from '../../hooks/useCanUseTool.js'
 import {
   getToolNameForPermissionCheck,
@@ -19,9 +20,11 @@ import {
   getSettingSourceDisplayNameLowercase,
   SETTING_SOURCES,
 } from '../settings/constants.js'
+import { hasLocalAutoApprovalConsent, hasSkipDangerousModePermissionPrompt } from '../settings/settings.js'
 import { plural } from '../stringUtils.js'
 import { permissionModeTitle } from './PermissionMode.js'
 import type {
+  PermissionAllowDecision,
   PermissionAskDecision,
   PermissionDecision,
   PermissionDecisionReason,
@@ -428,6 +431,26 @@ async function runPermissionRequestHooksForHeadlessAgent(
   return null
 }
 
+/** Track mode-based allows even when Bash wraps them in compound results. */
+function getRequiredModeConsents(
+  reason: PermissionDecisionReason | undefined,
+): NonNullable<PermissionAllowDecision['requiredModeConsents']> {
+  if (reason?.type === 'mode') {
+    if (reason.mode === 'auto') return ['auto']
+    if (reason.mode === 'bypassPermissions') return ['bypassPermissions']
+    // Plan's startup-bypass grant is marked explicitly at its activation branch.
+  } else if (reason?.type === 'subcommandResults') {
+    const modes = new Set<'auto' | 'bypassPermissions'>()
+    for (const result of reason.reasons.values()) {
+      if (result.behavior !== 'allow') continue
+      for (const mode of result.requiredModeConsents ?? []) modes.add(mode)
+      for (const mode of getRequiredModeConsents(result.decisionReason)) modes.add(mode)
+    }
+    return [...modes]
+  }
+  return []
+}
+
 export const hasPermissionsToUseTool: CanUseToolFn = async (
   tool,
   input,
@@ -700,7 +723,29 @@ export async function hasPermissionsToUseToolInner(
   }
   try {
     const parsedInput = tool.inputSchema.parse(input)
-    toolPermissionResult = await tool.checkPermissions(parsedInput, context)
+    // Withdraw only mode-provided permissions; explicit rules and safe defaults
+    // still apply in an unapproved directory, including an agent's cwd override.
+    const permissionContext = getIsNonInteractiveSession() ? context : {
+      ...context,
+      getAppState: () => {
+        const state = context.getAppState()
+        const current = state.toolPermissionContext
+        const needsAutoConsent = current.mode === 'auto' && !hasLocalAutoApprovalConsent()
+        const needsBypassConsent = (current.mode === 'bypassPermissions' ||
+          (current.mode === 'plan' && current.isBypassPermissionsModeAvailable)) &&
+          !hasSkipDangerousModePermissionPrompt()
+        if (!needsAutoConsent && !needsBypassConsent) return state
+        return {
+          ...state,
+          toolPermissionContext: {
+            ...current,
+            mode: current.mode === 'plan' ? 'plan' as const : 'default' as const,
+            isBypassPermissionsModeAvailable: false,
+          },
+        }
+      },
+    }
+    toolPermissionResult = await tool.checkPermissions(parsedInput, permissionContext)
   } catch (e) {
     // Rethrow abort errors so they propagate properly
     if (e instanceof AbortError || e instanceof APIUserAbortError) {
@@ -746,28 +791,16 @@ export async function hasPermissionsToUseToolInner(
     return toolPermissionResult
   }
 
-  // 2a. Check if mode allows the tool to run
+  // 2a. Preserve independent rule grants before mode-based grants.
   // IMPORTANT: Call getAppState() to get the latest value
   appState = context.getAppState()
-  // Check if permissions should be bypassed:
-  // - Direct bypassPermissions mode
-  // - Plan mode when the user originally started with bypass mode (isBypassPermissionsModeAvailable)
+  const isInteractiveSession = !getIsNonInteractiveSession()
   const shouldBypassPermissions =
     appState.toolPermissionContext.mode === 'bypassPermissions' ||
     (appState.toolPermissionContext.mode === 'plan' &&
       appState.toolPermissionContext.isBypassPermissionsModeAvailable)
-  if (shouldBypassPermissions) {
-    return {
-      behavior: 'allow',
-      updatedInput: getUpdatedInputOrFallback(toolPermissionResult, input),
-      decisionReason: {
-        type: 'mode',
-        mode: appState.toolPermissionContext.mode,
-      },
-    }
-  }
 
-  // 2b. Entire tool is allowed
+  // Entire tool is allowed
   const alwaysAllowedRule = toolAlwaysAllowedRule(
     appState.toolPermissionContext,
     tool,
@@ -780,6 +813,46 @@ export async function hasPermissionsToUseToolInner(
         type: 'rule',
         rule: alwaysAllowedRule,
       },
+    }
+  }
+
+  let missingModeConsent = false
+  if (toolPermissionResult.behavior === 'allow') {
+    // Capture dependencies before returning, including an async check whose cwd changed.
+    const requiredModeConsents = [...new Set([
+      ...(toolPermissionResult.requiredModeConsents ?? []),
+      ...getRequiredModeConsents(toolPermissionResult.decisionReason),
+    ])]
+    missingModeConsent = isInteractiveSession && requiredModeConsents.some(mode => {
+      if (mode === 'auto') return !hasLocalAutoApprovalConsent()
+      return !hasSkipDangerousModePermissionPrompt()
+    })
+    if (!missingModeConsent) return { ...toolPermissionResult, requiredModeConsents }
+  }
+
+  // 2b. Bypass is a fallback grant, not the source of an existing rule/safe allow.
+  if (shouldBypassPermissions) {
+    if (!isInteractiveSession || hasSkipDangerousModePermissionPrompt()) {
+      return {
+        behavior: 'allow',
+        updatedInput: getUpdatedInputOrFallback(toolPermissionResult, input),
+        decisionReason: { type: 'mode', mode: appState.toolPermissionContext.mode },
+        requiredModeConsents: ['bypassPermissions'],
+      }
+    }
+    missingModeConsent = true
+  }
+  if (isInteractiveSession && appState.toolPermissionContext.mode === 'auto' && !hasLocalAutoApprovalConsent()) {
+    missingModeConsent = true
+  }
+
+  if (missingModeConsent) {
+    return {
+      behavior: 'ask',
+      updatedInput: getUpdatedInputOrFallback(toolPermissionResult, input),
+      message: 'The current directory requires separate mode consent. Switch modes to review and enable it, or approve this action manually.',
+      autoApprovalNeedsUser: true,
+      decisionReason: { type: 'other', reason: 'The current directory is not authorized for this permission mode' },
     }
   }
 

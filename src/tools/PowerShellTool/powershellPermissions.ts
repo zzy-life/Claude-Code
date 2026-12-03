@@ -1430,6 +1430,7 @@ export async function powershellToolHasPermission(
   const statementsSeenInLoop = new Set<
     ParsedPowerShellCommand['statements'][number]
   >()
+  let requiresAutoConsent = false
 
   for (const { text: subCmd, element, statement } of subCommands) {
     // Check deny rules FIRST - user explicit rules take precedence over allowlist
@@ -1565,6 +1566,7 @@ export async function powershellToolHasPermission(
         toolPermissionContext,
       )
       if (subModeResult.behavior === 'allow') {
+        if (toolPermissionContext.mode === 'auto') requiresAutoConsent = true
         continue
       }
     }
@@ -1618,6 +1620,8 @@ export async function powershellToolHasPermission(
     return {
       behavior: 'allow',
       updatedInput: input,
+      // The summary reason omits individual mode decisions; keep their dependency.
+      ...(requiresAutoConsent ? { requiredModeConsents: ['auto' as const] } : {}),
       decisionReason: {
         type: 'other',
         reason: 'All pipeline commands are individually allowed',

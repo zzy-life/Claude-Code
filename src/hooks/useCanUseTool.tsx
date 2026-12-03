@@ -55,6 +55,7 @@ function useCanUseTool(setToolUseConfirmQueue, setToolPermissionContext) {
             ...ctx.buildAllow(result.updatedInput ?? input, {
               decisionReason: result.decisionReason
             }),
+            requiredModeConsents: result.requiredModeConsents,
             autoApprovalReceipt: result.autoApprovalReceipt
           });
           return;

@@ -508,8 +508,14 @@ export function getCwdState(): string {
   return STATE.cwd
 }
 
+const cwdChanged = createSignal<[]>()
+export const subscribeToCwdChanges = cwdChanged.subscribe
+
 export function setCwdState(cwd: string): void {
-  STATE.cwd = cwd.normalize('NFC')
+  const nextCwd = cwd.normalize('NFC')
+  if (STATE.cwd === nextCwd) return
+  STATE.cwd = nextCwd
+  cwdChanged.emit()
 }
 
 export function getDirectConnectServerUrl(): string | undefined {

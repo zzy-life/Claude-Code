@@ -1,5 +1,6 @@
 import { feature } from 'bun:bundle'
 import { isAutoModeGateEnabled } from '../../utils/permissions/permissionSetup.js'
+import { hasLocalAutoApprovalConsent, hasSkipDangerousModePermissionPrompt } from '../../utils/settings/settings.js'
 import type {
   ContentBlockParam,
   ToolResultBlockParam,
@@ -20,6 +21,7 @@ import {
 import {
   addToToolDuration,
   getCodeEditToolDecisionCounter,
+  getIsNonInteractiveSession,
   getStatsStore,
 } from '../../bootstrap/state.js'
 import {
@@ -1263,14 +1265,26 @@ async function checkPermissionsAndCallTool(
     if (toolUseContext.abortController.signal.aborted) {
       throw new AbortError()
     }
+    // Automatic allows retain their mode dependencies through compound results
+    // and queue rechecks. Human/rule/hook approvals do not carry these grants.
+    if (!getIsNonInteractiveSession()) {
+      for (const mode of permissionDecision.requiredModeConsents ?? []) {
+        if (mode === 'auto' && !hasLocalAutoApprovalConsent()) {
+          throw new Error('Auto mode approval is no longer valid: The current directory requires separate consent; the action was not executed')
+        }
+        if (mode === 'bypassPermissions' && !hasSkipDangerousModePermissionPrompt()) {
+          throw new Error('Bypass approval is no longer valid: The current directory requires separate consent; the action was not executed')
+        }
+      }
+    }
     if (permissionDecision.autoApprovalReceipt) {
       const receipt = permissionDecision.autoApprovalReceipt
       const scope = toolUseContext.approvalTurnScope
       if (
         !scope || receipt.used || receipt.toolUseID !== toolUseID ||
         receipt.permissionRevision !== scope.permissionRevision ||
-        // A bridge can become enabled after the approval response arrived.
-        !isAutoModeGateEnabled() ||
+        // Bridge state and directory consent can change after the approval response.
+        !isAutoModeGateEnabled() || !hasLocalAutoApprovalConsent() ||
         toolUseContext.getAppState().toolPermissionContext.mode !== 'auto' ||
         receipt.inputJSON !== JSON.stringify(callInput)
       ) {

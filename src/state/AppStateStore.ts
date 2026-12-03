@@ -65,6 +65,11 @@ export type AppState = DeepImmutable<{
   // Lives in AppState so the footer controls can read their own focused state.
   footerSelection: FooterItem | null
   toolPermissionContext: ToolPermissionContext
+  // Keep directory reauthorization pending while PromptInput is unmounted.
+  pendingDirectoryModeConsent?: {
+    mode: 'auto' | 'bypassPermissions'
+    directory: string
+  }
   spinnerTip?: string
   // Agent name from --agent CLI flag or settings (for logo display)
   agent: string | undefined

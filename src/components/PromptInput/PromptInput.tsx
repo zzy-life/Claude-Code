@@ -68,14 +68,14 @@ import { cacheImagePath, storeImage } from '../../utils/imageStore.js';
 import { isMacosOptionChar, MACOS_OPTION_SPECIAL_CHARS } from '../../utils/keyboardShortcuts.js';
 import { logError } from '../../utils/log.js';
 import { isOpus1mMergeEnabled, modelDisplayString } from '../../utils/model/model.js';
-import { getIsRemoteMode } from '../../bootstrap/state.js';
+import { getCwdState, getIsRemoteMode, subscribeToCwdChanges } from '../../bootstrap/state.js';
 import { canOfferLocalBypassPermissions, getNextPermissionMode } from '../../utils/permissions/getNextPermissionMode.js';
 import { getBypassPermissionsEnvironmentError } from '../../utils/permissions/bypassPermissionsEnvironment.js';
-import { isBypassPermissionsModeDisabled, transitionPermissionMode } from '../../utils/permissions/permissionSetup.js';
+import { isAutoModeGateEnabled, isBypassPermissionsModeDisabled, transitionPermissionMode } from '../../utils/permissions/permissionSetup.js';
 import { getPlatform } from '../../utils/platform.js';
 import type { ProcessUserInputContext } from '../../utils/processUserInput/processUserInput.js';
 import { editPromptInEditor } from '../../utils/promptEditor.js';
-import { hasLocalAutoApprovalConsent, hasSkipDangerousModePermissionPrompt } from '../../utils/settings/settings.js';
+import { getPermissionModeConsentDirectory, hasLocalAutoApprovalConsent, hasSkipDangerousModePermissionPrompt } from '../../utils/settings/settings.js';
 import { findBtwTriggerPositions } from '../../utils/sideQuestion.js';
 import { findSlashCommandPositions } from '../../utils/suggestions/commandSuggestions.js';
 import { findSlackChannelPositions, getKnownChannelsVersion, hasSlackMcpServer, subscribeKnownChannels } from '../../utils/suggestions/slackChannelSuggestions.js';
@@ -389,15 +389,24 @@ function PromptInput({
   const [showHistoryPicker, setShowHistoryPicker] = useState(false);
   const [showFastModePicker, setShowFastModePicker] = useState(false);
   const [showThinkingToggle, setShowThinkingToggle] = useState(false);
+  const consentCwd = useSyncExternalStore(subscribeToCwdChanges, getCwdState, getCwdState);
+  const consentDirectory = getPermissionModeConsentDirectory(consentCwd);
+  const directoryModeConsent = useAppState(s => s.pendingDirectoryModeConsent);
+  const dismissDirectoryModeConsent = useCallback(() => {
+    setAppState(prev => {
+      if (!prev.pendingDirectoryModeConsent) return prev;
+      return { ...prev, pendingDirectoryModeConsent: undefined };
+    });
+  }, [setAppState]);
   const [showAutoModeOptIn, setShowAutoModeOptIn] = useState(false);
   const [autoModeConsentId, setAutoModeConsentId] = useState(0);
   const autoModeConsentSequence = useRef(0);
-  const pendingAutoModeConsent = useRef<{ id: number; mode: PermissionMode } | null>(null);
+  const pendingAutoModeConsent = useRef<{ id: number; mode: PermissionMode; directory: string } | null>(null);
 
   const [showBypassModeOptIn, setShowBypassModeOptIn] = useState(false);
   const [bypassModeConsentId, setBypassModeConsentId] = useState(0);
   const bypassModeConsentSequence = useRef(0);
-  const pendingBypassModeConsent = useRef<{ id: number; mode: PermissionMode } | null>(null);
+  const pendingBypassModeConsent = useRef<{ id: number; mode: PermissionMode; directory: string } | null>(null);
 
   // Clear synchronously on cycling/unmount so stale dialogs cannot grant access.
   useEffect(() => () => {
@@ -417,6 +426,45 @@ function PromptInput({
       setShowBypassModeOptIn(false);
     }
   }), [store]);
+  useEffect(() => {
+    const clearStaleDirectoryDialogs = () => {
+      const directory = getPermissionModeConsentDirectory(getCwdState());
+      if (pendingAutoModeConsent.current?.directory !== directory) {
+        pendingAutoModeConsent.current = null;
+        setShowAutoModeOptIn(false);
+      }
+      if (pendingBypassModeConsent.current?.directory !== directory) {
+        pendingBypassModeConsent.current = null;
+        setShowBypassModeOptIn(false);
+      }
+    };
+    clearStaleDirectoryDialogs();
+    return subscribeToCwdChanges(clearStaleDirectoryDialogs);
+  }, []);
+  useEffect(() => {
+    if (!directoryModeConsent || store.getState().pendingDirectoryModeConsent !== directoryModeConsent) return;
+    const state = store.getState();
+    const currentContext = state.toolPermissionContext;
+    const { mode, directory } = directoryModeConsent;
+    if (directory !== getPermissionModeConsentDirectory() || currentContext.mode !== 'default' ||
+        state.viewingAgentTaskId || isInProcessTeammate() || getIsRemoteMode()) {
+      dismissDirectoryModeConsent();
+      return;
+    }
+    if (mode === 'auto' && currentContext.isAutoModeAvailable && isAutoModeGateEnabled()) {
+      const id = ++autoModeConsentSequence.current;
+      pendingAutoModeConsent.current = { id, mode: 'default', directory };
+      setAutoModeConsentId(id);
+      setShowAutoModeOptIn(true);
+    } else if (mode === 'bypassPermissions' && canOfferLocalBypassPermissions()) {
+      const id = ++bypassModeConsentSequence.current;
+      pendingBypassModeConsent.current = { id, mode: 'default', directory };
+      setBypassModeConsentId(id);
+      setShowBypassModeOptIn(true);
+    } else {
+      dismissDirectoryModeConsent();
+    }
+  }, [directoryModeConsent, store, dismissDirectoryModeConsent]);
 
   // Check if cursor is on the first line of input
   const isCursorOnFirstLine = useMemo(() => {
@@ -1326,8 +1374,8 @@ function PromptInput({
   const isBypassConsentCurrent = useCallback((id: number) => {
     const pending = pendingBypassModeConsent.current;
     const state = store.getState();
-    return pending?.id === id && state.toolPermissionContext.mode === pending.mode &&
-      !state.viewingAgentTaskId && canOfferLocalBypassPermissions();
+    return pending?.id === id && pending.directory === getPermissionModeConsentDirectory() &&
+      state.toolPermissionContext.mode === pending.mode && !state.viewingAgentTaskId && canOfferLocalBypassPermissions();
   }, [store]);
 
   const activateLocalBypass = useCallback(async (id: number) => {
@@ -1340,6 +1388,7 @@ function PromptInput({
       if (environmentError) {
         pendingBypassModeConsent.current = null;
         setShowBypassModeOptIn(false);
+        dismissDirectoryModeConsent();
         addNotification({ key: 'bypass-environment', text: environmentError, priority: 'immediate' });
         return;
       }
@@ -1350,6 +1399,7 @@ function PromptInput({
       const currentContext = store.getState().toolPermissionContext;
       pendingBypassModeConsent.current = null;
       setShowBypassModeOptIn(false);
+      dismissDirectoryModeConsent();
       // Keep startup availability unchanged: remote/teammate entry points and
       // plan-mode permissions must not inherit this local UI consent.
       const preparedContext = transitionPermissionMode(currentContext.mode, 'bypassPermissions', currentContext);
@@ -1362,13 +1412,15 @@ function PromptInput({
       }
       pendingBypassModeConsent.current = null;
       setShowBypassModeOptIn(false);
+      dismissDirectoryModeConsent();
       logError(error);
       addNotification({ key: 'bypass-environment', text: 'Could not verify bypass permissions availability. Mode unchanged.', priority: 'immediate' });
     }
-  }, [store, isBypassConsentCurrent, setAppState, setToolPermissionContext, addNotification]);
+  }, [store, isBypassConsentCurrent, setAppState, setToolPermissionContext, addNotification, dismissDirectoryModeConsent]);
 
   // Handler for chat:cycleMode - cycle through permission modes
   const handleCycleMode = useCallback(() => {
+    dismissDirectoryModeConsent();
     const bypassPending = pendingBypassModeConsent.current;
     pendingBypassModeConsent.current = null;
     setShowBypassModeOptIn(false);
@@ -1427,7 +1479,7 @@ function PromptInput({
     }
     if (nextMode === 'auto' && !hasLocalAutoApprovalConsent()) {
       const id = ++autoModeConsentSequence.current;
-      pendingAutoModeConsent.current = { id, mode: currentContext.mode };
+      pendingAutoModeConsent.current = { id, mode: currentContext.mode, directory: getPermissionModeConsentDirectory() };
       setAutoModeConsentId(id);
       setShowAutoModeOptIn(true);
       if (helpOpen) {
@@ -1437,7 +1489,7 @@ function PromptInput({
     }
     if (nextMode === 'bypassPermissions' && canOfferLocalBypassPermissions()) {
       const id = ++bypassModeConsentSequence.current;
-      pendingBypassModeConsent.current = { id, mode: currentContext.mode };
+      pendingBypassModeConsent.current = { id, mode: currentContext.mode, directory: getPermissionModeConsentDirectory() };
       setBypassModeConsentId(id);
       void activateLocalBypass(id);
       if (helpOpen) {
@@ -1481,7 +1533,7 @@ function PromptInput({
     if (helpOpen) {
       setHelpOpen(false);
     }
-  }, [toolPermissionContext, teamContext, viewingAgentTaskId, viewedTeammate, setAppState, setToolPermissionContext, helpOpen, store, activateLocalBypass]);
+  }, [toolPermissionContext, teamContext, viewingAgentTaskId, viewedTeammate, setAppState, setToolPermissionContext, helpOpen, store, activateLocalBypass, dismissDirectoryModeConsent]);
 
   const handleAutoModeOptInAccept = useCallback(() => {
     const pending = pendingAutoModeConsent.current;
@@ -1490,11 +1542,12 @@ function PromptInput({
     }
     pendingAutoModeConsent.current = null;
     setShowAutoModeOptIn(false);
+    dismissDirectoryModeConsent();
     const currentContext = store.getState().toolPermissionContext;
     // Recheck the live policy and original mode; a late confirmation must not
     // override another mode change, teammate selection, or revoked availability.
-    if (currentContext.mode !== pending.mode || store.getState().viewingAgentTaskId || isInProcessTeammate() || getIsRemoteMode() ||
-        getNextPermissionMode(currentContext, teamContext) !== 'auto' || !hasLocalAutoApprovalConsent()) {
+    if (pending.directory !== getPermissionModeConsentDirectory() || currentContext.mode !== pending.mode || store.getState().viewingAgentTaskId || isInProcessTeammate() || getIsRemoteMode() ||
+        !currentContext.isAutoModeAvailable || !isAutoModeGateEnabled() || !hasLocalAutoApprovalConsent()) {
       return;
     }
     const preparedContext = transitionPermissionMode(currentContext.mode, 'auto', currentContext);
@@ -1504,7 +1557,7 @@ function PromptInput({
     if (helpOpen) {
       setHelpOpen(false);
     }
-  }, [autoModeConsentId, store, viewingAgentTaskId, teamContext, helpOpen, setHelpOpen, setAppState, setToolPermissionContext]);
+  }, [autoModeConsentId, store, helpOpen, setHelpOpen, setAppState, setToolPermissionContext, dismissDirectoryModeConsent]);
 
   const handleBypassModeOptInAccept = useCallback(() => {
     if (isBypassConsentCurrent(bypassModeConsentId)) {
@@ -1513,12 +1566,12 @@ function PromptInput({
   }, [bypassModeConsentId, isBypassConsentCurrent, activateLocalBypass]);
 
   const handleBypassModeOptInDecline = useCallback(() => {
-    if (pendingBypassModeConsent.current?.id !== bypassModeConsentId) {
+    if (!isBypassConsentCurrent(bypassModeConsentId)) {
       return;
     }
-    pendingBypassModeConsent.current = null;
-    setShowBypassModeOptIn(false);
-  }, [bypassModeConsentId]);
+    // Skip the unopened bypass slot; staying in auto would reopen it on every cycle.
+    handleCycleMode();
+  }, [bypassModeConsentId, isBypassConsentCurrent, handleCycleMode]);
 
   const handleAutoModeOptInDecline = useCallback(() => {
     if (pendingAutoModeConsent.current?.id !== autoModeConsentId) {
@@ -1526,8 +1579,9 @@ function PromptInput({
     }
     pendingAutoModeConsent.current = null;
     setShowAutoModeOptIn(false);
+    dismissDirectoryModeConsent();
     // No permission mode was changed before consent, so declining needs no revert.
-  }, [autoModeConsentId]);
+  }, [autoModeConsentId, dismissDirectoryModeConsent]);
 
   // Handler for chat:imagePaste - paste image from clipboard
   const handleImagePaste = useCallback(() => {
@@ -1996,15 +2050,15 @@ function PromptInput({
   // slot's overflowY:hidden clip (same pattern as SuggestionsOverlay).
   // Must be called before early returns below to satisfy rules-of-hooks.
   // Memoized so the portal useEffect doesn't churn on every PromptInput render.
-  const autoModeOptInDialog = useMemo(() => showAutoModeOptIn ? <AutoModeOptInDialog key={autoModeConsentId} onAccept={handleAutoModeOptInAccept} onDecline={handleAutoModeOptInDecline} isConsentCurrent={() => {
+  const autoModeOptInDialog = useMemo(() => showAutoModeOptIn ? <AutoModeOptInDialog key={autoModeConsentId} directory={consentDirectory} onAccept={handleAutoModeOptInAccept} onDecline={handleAutoModeOptInDecline} onCycleMode={handleCycleMode} isConsentCurrent={() => {
     const pending = pendingAutoModeConsent.current;
     const currentContext = store.getState().toolPermissionContext;
-    return pending?.id === autoModeConsentId && currentContext.mode === pending.mode &&
+    return pending?.id === autoModeConsentId && pending.directory === getPermissionModeConsentDirectory() && currentContext.mode === pending.mode &&
       !store.getState().viewingAgentTaskId && !isInProcessTeammate() && !getIsRemoteMode() &&
-      getNextPermissionMode(currentContext, teamContext) === 'auto';
-  }} /> : null, [showAutoModeOptIn, autoModeConsentId, store, viewingAgentTaskId, teamContext, handleAutoModeOptInAccept, handleAutoModeOptInDecline]);
-  const bypassModeOptInDialog = useMemo(() => showBypassModeOptIn ? <BypassPermissionsModeDialog key={bypassModeConsentId} onAccept={handleBypassModeOptInAccept} onDecline={handleBypassModeOptInDecline} isConsentCurrent={() => isBypassConsentCurrent(bypassModeConsentId)} /> : null,
-    [showBypassModeOptIn, bypassModeConsentId, handleBypassModeOptInAccept, handleBypassModeOptInDecline, isBypassConsentCurrent]);
+      !!currentContext.isAutoModeAvailable && isAutoModeGateEnabled();
+  }} /> : null, [showAutoModeOptIn, autoModeConsentId, consentDirectory, store, handleAutoModeOptInAccept, handleAutoModeOptInDecline, handleCycleMode]);
+  const bypassModeOptInDialog = useMemo(() => showBypassModeOptIn ? <BypassPermissionsModeDialog key={bypassModeConsentId} directory={consentDirectory} onAccept={handleBypassModeOptInAccept} onDecline={handleBypassModeOptInDecline} onCycleMode={handleCycleMode} isConsentCurrent={() => isBypassConsentCurrent(bypassModeConsentId)} /> : null,
+    [showBypassModeOptIn, bypassModeConsentId, consentDirectory, handleBypassModeOptInAccept, handleBypassModeOptInDecline, handleCycleMode, isBypassConsentCurrent]);
   const permissionModeOptInDialog = autoModeOptInDialog ?? bypassModeOptInDialog;
   useSetPromptOverlayDialog(isFullscreenEnvEnabled() ? permissionModeOptInDialog : null);
   if (showBashesDialog) {

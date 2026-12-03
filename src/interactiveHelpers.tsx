@@ -27,7 +27,7 @@ import { applyConfigEnvironmentVariables } from './utils/managedEnv.js';
 import type { PermissionMode } from './utils/permissions/PermissionMode.js';
 import { getBaseRenderOptions } from './utils/renderOptions.js';
 import { getSettingsWithAllErrors } from './utils/settings/allErrors.js';
-import { hasLocalAutoApprovalConsent, hasSkipDangerousModePermissionPrompt } from './utils/settings/settings.js';
+import { getPermissionModeConsentDirectory, hasLocalAutoApprovalConsent, hasSkipDangerousModePermissionPrompt } from './utils/settings/settings.js';
 export function completeOnboarding(): void {
   saveGlobalConfig(current => ({
     ...current,
@@ -210,7 +210,7 @@ export async function showSetupScreens(root: Root, permissionMode: PermissionMod
     const {
       BypassPermissionsModeDialog
     } = await import('./components/BypassPermissionsModeDialog.js');
-    await showSetupDialog(root, done => <BypassPermissionsModeDialog onAccept={done} />);
+    await showSetupDialog(root, done => <BypassPermissionsModeDialog directory={getPermissionModeConsentDirectory()} onAccept={done} />);
   }
   // Startup mode resolution already applies the local auto policy. A default
   // preference or CLI flag never substitutes for the versioned user consent.
@@ -218,7 +218,7 @@ export async function showSetupScreens(root: Root, permissionMode: PermissionMod
     const {
       AutoModeOptInDialog
     } = await import('./components/AutoModeOptInDialog.js');
-    await showSetupDialog(root, done => <AutoModeOptInDialog onAccept={done} onDecline={() => gracefulShutdownSync(1)} declineExits />);
+    await showSetupDialog(root, done => <AutoModeOptInDialog directory={getPermissionModeConsentDirectory()} onAccept={done} onDecline={() => gracefulShutdownSync(1)} declineExits />);
   }
 
   // --dangerously-load-development-channels confirmation. On accept, append

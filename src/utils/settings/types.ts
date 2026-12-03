@@ -895,16 +895,24 @@ export const SettingsSchema = lazySchema(() =>
         .describe(
           'Show thinking summaries in the transcript view (ctrl+o). Default: false.',
         ),
+      permissionModeConsents: z
+        .record(
+          z.string(),
+          z.object({
+            auto: z.literal(1).optional(),
+            bypassPermissions: z.literal(1).optional(),
+          }),
+        )
+        .optional()
+        .describe('Permission mode consent by exact absolute directory; only user and managed settings are trusted'),
       autoModeConsentVersion: z
         .literal(1)
         .optional()
-        .describe('Consent to local AI approval, additional model requests, and turn-level safety stops'),
+        .describe('Legacy global auto consent; does not authorize individual directories'),
       skipDangerousModePermissionPrompt: z
         .boolean()
         .optional()
-        .describe(
-          'Whether the user has accepted the bypass permissions mode dialog',
-        ),
+        .describe('Legacy global bypass consent; does not authorize individual directories'),
       ...(feature('TRANSCRIPT_CLASSIFIER')
         ? {
             skipAutoPermissionPrompt: z
