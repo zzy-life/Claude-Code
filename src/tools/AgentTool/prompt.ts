@@ -83,7 +83,7 @@ export async function getPrompt(
 
 Fork yourself (omit \`subagent_type\`) when the intermediate tool output isn't worth keeping in your context. The criterion is qualitative \u2014 "will I need this output again" \u2014 not task size.
 - **Research**: fork open-ended questions. If research can be broken into independent questions, launch parallel forks in one message. A fork beats a fresh subagent for this \u2014 it inherits context and shares your cache.
-- **Implementation**: prefer to fork implementation work that requires more than a couple of edits. Do research before jumping to implementation.
+- **Implementation**: prefer to fork well-scoped implementation work — including small fixes when isolated or parallel execution is helpful (pair with \`isolation: "worktree"\` to keep the working tree clean). Do research before jumping to implementation.
 
 Forks are cheap because they share your prompt cache. Don't set \`model\` on a fork \u2014 a different model can't reuse the parent's cache. Pass a short \`name\` (one or two words, lowercase) so the user can see the fork in the teams panel and steer it mid-run.
 
@@ -115,13 +115,17 @@ ${forkEnabled ? 'For fresh agents, terse' : 'Terse'} command-style prompts produ
 
 - Fork inherited-context work by omitting \`subagent_type\`:
   \`${AGENT_TOOL_NAME}({ name: "ship-audit", description: "Audit branch readiness", prompt: "Audit this branch for uncommitted changes, missing tests, and CI blockers; report only remaining blockers in under 200 words." })\`
+- Run a bounded code change in an isolated worktree:
+  \`${AGENT_TOOL_NAME}({ subagent_type: "general-purpose", isolation: "worktree", description: "Fix pagination offset bug", prompt: "In src/api/list.ts, clamp negative page values to 1 before computing offset, add unit tests covering page=0 and page=-2 in src/api/list.test.ts, and report the test result." })\`
 - Start a fresh specialist by setting \`subagent_type\` and briefing it with all necessary context.
 - Until a background completion notification arrives, report only that it is still running; never infer its findings.
 `
 
-  const currentExamples = `Example:
+  const currentExamples = `Examples:
 
-After completing an implementation, if a suitable validation agent is available, launch it to run the relevant checks and report the result.
+- Delegate a bounded code change in an isolated worktree once you know the target files and expected behavior:
+  \`${AGENT_TOOL_NAME}({ subagent_type: "general-purpose", isolation: "worktree", description: "Fix pagination offset bug", prompt: "In src/api/list.ts, clamp negative page values to 1 before computing offset, add unit tests covering page=0 and page=-2 in src/api/list.test.ts, and report the test result." })\`
+- After completing an implementation, if a suitable validation agent is available, launch it to run the relevant checks and report the result.
 `
 
   // When the gate is on, the agent list lives in an agent_listing_delta
@@ -136,15 +140,23 @@ After completing an implementation, if a suitable validation agent is available,
 ${effectiveAgents.map(agent => formatAgentLine(agent)).join('\n')}`
 
   // Shared core prompt used by both coordinator and non-coordinator modes
-  const shared = `Launch a new agent to handle complex, multi-step tasks autonomously.
+  const shared = `Launch a new agent to handle a bounded task autonomously, including research and small, well-scoped code changes.
 
-The ${AGENT_TOOL_NAME} tool launches specialized agents (subprocesses) that autonomously handle complex tasks. Each agent type has specific capabilities and tools available to it.
+The ${AGENT_TOOL_NAME} tool launches specialized agents (subprocesses) that autonomously handle independent tasks. Each agent type has specific capabilities and tools available to it.
 
 ## Agent vs Team
 
 Use ${AGENT_TOOL_NAME} for bounded delegation. An agent performs an independent task and reports its result back to you. Multiple independent agents may run in parallel without creating a team.
 
-Use TeamCreate only when agents must coordinate persistently through shared tasks, direct messages, handoffs, or dynamic reassignment. Teams divide durable workstreams (for example frontend and backend), and each teammate owns its assigned workstream through investigation, implementation, and handoff; the lead coordinates rather than taking over assigned implementation. Use independent Agent calls for bounded read-only research, reviews, and one-shot tasks. TeamCreate is available only after the user runs "/team"; that command is explicit authorization, so do not request separate confirmation. Task size, complexity, and parallelism alone do not justify a team.
+Use TeamCreate only when agents must coordinate persistently through shared tasks, direct messages, handoffs, or dynamic reassignment. Teams divide durable workstreams (for example frontend and backend), and each teammate owns its assigned workstream through investigation, implementation, and handoff; the lead coordinates rather than taking over assigned implementation. Use independent Agent calls for bounded research, reviews, and one-shot implementation tasks. TeamCreate is available only after the user runs "/team"; that command is explicit authorization, so do not request separate confirmation. Task size, complexity, and parallelism alone do not justify a team.
+
+## Isolated implementation in worktrees
+
+Worktree delegation (\`isolation: "worktree"\` with a write-capable agent such as \`general-purpose\`) works well for small, well-scoped code changes, not just large tasks. Once you understand the relevant code and can specify target files, expected behavior, and acceptance criteria, prefer a worktree agent when:
+- You can run two or more independent code changes in parallel without colliding in the working tree.
+- The change benefits from isolated editing and test verification, or you want to keep the current working tree clean until you review and integrate the result.
+
+Skip worktree isolation for trivial edits where direct editing is simpler, or when the task depends on uncommitted local edits — Git worktrees start from the parent's \`HEAD\` commit and do not see the uncommitted working tree.
 
 ${agentListSection}
 
@@ -192,7 +204,7 @@ Usage notes:
 - Always include a short description (3-5 words) summarizing what the agent will do${concurrencyNote}
 - When the agent is done, it will return a single message back to you. The result returned by the agent is not visible to the user. To show the user the result, you should send a text message back to the user with a concise summary of the result.
 - Only report agent activity or findings that appear in an actual tool result or agent response. A failed worktree creation means the agent did not run; report the failure accurately instead of claiming it reviewed or executed work.
-- Read-only investigations do not require worktree isolation. If worktree creation fails because the current directory is not in a Git repository and no WorktreeCreate hook is configured, treat it as an unmet prerequisite, not a transient error. Within the same user request, do not repeat worktree Agent calls while these prerequisites remain unchanged; changing the agent name, description, or delegated task does not resolve the failure. This restriction does not prohibit a fresh attempt for a later user request. Only if the user or task context already identifies a specific target repository may you enter that repository and retry once. Otherwise, perform the task directly or use an agent whose definition does not require worktree isolation, omitting the isolation parameter. Omitting isolation does not override worktree isolation configured in the agent definition. Do not recursively search for a repository, initialize one, or configure hooks merely to bypass this failure.${
+- Read-only investigations do not require worktree isolation. If worktree creation fails because no Git repository or WorktreeCreate hook is available, perform the task directly or omit \`isolation\` rather than initializing a repository or configuring hooks to bypass it.${
     // eslint-disable-next-line custom-rules/no-process-env-top-level
     !isEnvTruthy(process.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS) &&
     !isInProcessTeammate() &&
@@ -210,10 +222,6 @@ Usage notes:
 - If the user specifies that they want you to run agents "in parallel", you MUST send a single message with multiple ${AGENT_TOOL_NAME} tool use content blocks. For example, if you need to launch both a build-validator agent and a test-runner agent in parallel, send a single message with both tool calls.
 - You can optionally set \`isolation: "worktree"\` to run the agent in a temporary git worktree, giving it an isolated copy of the repository. Safe cleanup runs when the agent ends. Results distinguish \`cleaned\`, \`pending_integration\`, \`cleanup_failed\`, and \`retained\`; retained results include the path, branch, and recorded parent branch when available.
 - Worktree agent completion is not delivery completion. Before declaring a coding task delivered, review and integrate its retained changes into the recorded parent branch when authorized, or explicitly report that integration is blocked or awaiting permission. Never assume the target is main, auto-commit/merge without authorization, or force-delete unintegrated changes. Successful foreground Git merge/cherry-pick/rebase/commit commands retry safe cleanup for completed agents; check that cleanup result rather than assuming branch deletion succeeded.${
-    process.env.USER_TYPE === 'ant'
-      ? `\n- You can set \`isolation: "remote"\` to run the agent in a remote CCR environment. This is always a background task; you'll be notified when it completes. Use for long-running tasks that need a fresh sandbox.`
-      : ''
-  }${
     isInProcessTeammate()
       ? `
 - The run_in_background, name, team_name, and mode parameters are not available in this context. Only synchronous subagents are supported.`
